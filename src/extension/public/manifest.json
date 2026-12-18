@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "Endge DevTools",
+  "description": "Read-only inspection of live Endge runtimes and SFC component props on local dev servers.",
+  "version": "0.0.0",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/endge-16.png",
+    "32": "icons/endge-32.png",
+    "48": "icons/endge-48.png",
+    "128": "icons/endge-128.png"
+  },
+  "devtools_page": "devtools.html",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://localhost/*",
+        "https://localhost/*",
+        "http://127.0.0.1/*",
+        "https://127.0.0.1/*",
+        "http://*.localhost/*",
+        "https://*.localhost/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "permissions": []
+}

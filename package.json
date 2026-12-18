@@ -1,0 +1,57 @@
+{
+  "name": "@endge/devtools",
+  "type": "module",
+  "version": "0.1.0-dev.9",
+  "packageManager": "pnpm@10.14.0",
+  "description": "Browser DevTools for inspecting live Endge runtimes and SFC component props.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/endge-lab/devtools.git"
+  },
+  "sideEffects": false,
+  "exports": {
+    "./vite": {
+      "types": "./dist/lib/types/vite/index.d.ts",
+      "import": "./dist/lib/vite.js"
+    },
+    "./client": {
+      "types": "./dist/lib/types/client/index.d.ts",
+      "import": "./dist/lib/client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/lib"
+  ],
+  "scripts": {
+    "clean": "rimraf dist",
+    "build": "pnpm typecheck && pnpm build:lib && pnpm build:extension",
+    "build:lib": "vite build && tsc -p tsconfig.lib.json --noEmit false --composite false --incremental false --declaration --emitDeclarationOnly --outDir dist/lib/types",
+    "build:extension": "node scripts/build-extension.mjs",
+    "typecheck": "vue-tsc --build",
+    "lint-check": "eslint . --cache",
+    "lint-fix": "eslint . --fix --cache"
+  },
+  "peerDependencies": {
+    "@endge/core": "^2.8.0-dev.87",
+    "vite": ">=6.0.0"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@antfu/eslint-config": "9.3.0",
+    "@endge/core": "2.8.0-dev.87",
+    "@lucide/vue": "^1.27.0",
+    "@vitejs/plugin-vue": "^6.0.9",
+    "eslint": "10.9.1",
+    "rimraf": "^6.1.3",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.4",
+    "vue": "^3.5.43",
+    "vue-tsc": "^3.3.12"
+  }
+}

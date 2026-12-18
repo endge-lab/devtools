@@ -1,0 +1,1 @@
+declare const __ENDGE_DEVTOOLS_VERSION__: string
