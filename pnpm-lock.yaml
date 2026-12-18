@@ -12,8 +12,8 @@ importers:
         specifier: 9.3.0
         version: 9.3.0(@typescript-eslint/typescript-estree@8.76.0(typescript@6.0.3))(@typescript-eslint/utils@8.76.0(eslint@10.9.1)(typescript@6.0.3))(@vue/compiler-sfc@3.5.48)(eslint@10.9.1)(typescript@6.0.3)
       '@endge/core':
-        specifier: 2.8.0-dev.87
-        version: 2.8.0-dev.87(@raphy-js/raph@1.0.1-dev.26)(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)
+        specifier: 2.9.0-dev.88
+        version: 2.9.0-dev.88(@raphy-js/raph@1.0.1-dev.26)(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)
       '@lucide/vue':
         specifier: ^1.27.0
         version: 1.94.0(vue@3.5.48(typescript@6.0.3))
@@ -151,8 +151,8 @@ packages:
       oxlint:
         optional: true
 
-  '@endge/core@2.8.0-dev.87':
-    resolution: {integrity: sha512-i2qj1XctD7Hgmf56Iqbg90Z9Ya2nvCZ1wKS6lIjV6yLXILv+c9vOY/SGcEAtu748t6lQkBCMRsvNub/2t2NWwg==}
+  '@endge/core@2.9.0-dev.88':
+    resolution: {integrity: sha512-DTgoIqUtsTTRsUCfSopIvt+1lTSWzDoQJAUpupQZzknu7lKQE2Uh71sYTyftXT8aV219VDaqCessrSm5QG4JEA==}
     peerDependencies:
       '@raphy-js/raph': '>=1.0.0-dev.18 <2 || >=1.0.1-dev.25 <2'
       class-transformer: ^0.5.1
@@ -2013,7 +2013,7 @@ snapshots:
     optionalDependencies:
       eslint: 10.9.1
 
-  '@endge/core@2.8.0-dev.87(@raphy-js/raph@1.0.1-dev.26)(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)':
+  '@endge/core@2.9.0-dev.88(@raphy-js/raph@1.0.1-dev.26)(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)':
     dependencies:
       '@babel/generator': 7.29.20
       '@babel/parser': 7.29.20
