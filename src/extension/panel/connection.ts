@@ -14,7 +14,7 @@ import type {
 } from '../../protocol/protocol'
 import type { BackgroundToPanel, PanelToBackground } from '../messages'
 import { reactive } from 'vue'
-import { DEVTOOLS_PROTOCOL, readClientMessage } from '../../protocol/protocol'
+import { DEVTOOLS_PROTOCOL, DEVTOOLS_PROTOCOL_MIN, negotiateProtocol, readClientMessage } from '../../protocol/protocol'
 import { PANEL_PORT } from '../messages'
 
 export interface FrameState {
@@ -27,6 +27,8 @@ export interface FrameState {
   top: boolean
   title: string
   clientVersion: string
+  // Версия протокола, на которой панель говорит с клиентом: меньшая из его и своей.
+  protocol: number
   capabilities: ClientCapabilities
   status: ClientStatus | null
   domain: DomainProjection | null
@@ -55,8 +57,11 @@ export const panelState = reactive({
   selectedFrameKey: null as string | null,
   projection: 'lazy' as 'lazy' | 'eager',
   selection: null as SelectionState | null,
+  // Версия клиента вне поддерживаемого диапазона: панель объясняет, что обновить.
   incompatibleProtocol: null as number | null,
   editorResult: null as { status: string, detail?: string } | null,
+  // Пояснение клиента (например, строка не отрисована); показывается несколько секунд.
+  notice: null as { message: string, at: number } | null,
   // Момент подключения панели: после паузы без hello показываем «клиент отсутствует».
   connectedAt: Date.now(),
 })
@@ -108,6 +113,7 @@ export function sendCommand<K extends ExtensionCommandType>(frame: FrameState | 
     kind: 'panel:command',
     frameId: frame === 'all' ? 'all' : frame.frameId,
     sessionId: frame === 'all' ? 'extension' : frame.sessionId,
+    ...(frame === 'all' ? {} : { protocol: frame.protocol }),
     type,
     payload,
   })
@@ -152,6 +158,7 @@ function handle(message: BackgroundToPanel): void {
     panelState.incompatibleProtocol = result.protocol
     return
   }
+  const protocol = result.kind === 'ok' ? negotiateProtocol((message.envelope as { protocol: number }).protocol) : null
   if (result.kind !== 'ok') {
     return
   }
@@ -173,6 +180,7 @@ function handle(message: BackgroundToPanel): void {
         top: envelope.payload.frame.top,
         title: envelope.payload.frame.title,
         clientVersion: envelope.payload.clientVersion,
+        protocol: protocol ?? DEVTOOLS_PROTOCOL,
         capabilities: envelope.payload.capabilities,
         status: null,
         domain: null,
@@ -193,6 +201,7 @@ function handle(message: BackgroundToPanel): void {
       Object.assign(frame, {
         url: envelope.payload.frame.url,
         title: envelope.payload.frame.title,
+        protocol: protocol ?? DEVTOOLS_PROTOCOL,
         capabilities: envelope.payload.capabilities,
         disconnected: false,
       })
@@ -244,6 +253,9 @@ function handle(message: BackgroundToPanel): void {
     case 'components:changed':
       frame.componentsRevision += 1
       return
+    case 'inspector:notice':
+      panelState.notice = { message: envelope.payload.message, at: Date.now() }
+      return
     case 'host:details':
       frame.host = envelope.payload
       return
@@ -274,6 +286,10 @@ function onSelection(frame: FrameState, node: NodeDetails | null, reason: string
 }
 
 function onFrameAdded(frame: FrameState): void {
+  // Клиент старше расширения не принял общий ext:connect: подключаем его на его версии.
+  if (frame.protocol !== DEVTOOLS_PROTOCOL) {
+    sendCommand(frame, 'ext:connect', {})
+  }
   if (frame === selectedFrame()) {
     sendCommand(frame, 'domain:subscribe', {})
   }
@@ -298,6 +314,7 @@ export function frameLabel(frame: FrameState): string {
 }
 
 export const PROTOCOL_VERSION = DEVTOOLS_PROTOCOL
+export const PROTOCOL_MIN = DEVTOOLS_PROTOCOL_MIN
 
 export function componentsKey(runtimeId: string, parentId: string | null): string {
   return `${runtimeId}|${parentId ?? ''}`

@@ -1,5 +1,5 @@
 import type { DevtoolsEnvelope, DocumentOpenRequest, ExtensionCommands, ExtensionCommandType } from '../protocol/protocol'
-import { isDocumentOpenRequest, isHttpURL, isRecord } from '../protocol/protocol'
+import { isDocumentOpenRequest, isExtensionCommand, isHttpURL, isRecord } from '../protocol/protocol'
 
 // Внутренние сообщения расширения: панель <-> service worker <-> content script.
 export const PANEL_PORT = 'endge-devtools-panel'
@@ -16,7 +16,8 @@ export const EDITOR_QUERY = {
 
 export type PanelToBackground
   = | { kind: 'panel:init', tabId: number }
-    | { kind: 'panel:command', frameId: number | 'all', sessionId: string, type: ExtensionCommandType, payload: ExtensionCommands[ExtensionCommandType] }
+    // protocol — версия, согласованная с клиентом frame (по его hello).
+    | { kind: 'panel:command', frameId: number | 'all', sessionId: string, protocol?: number, type: ExtensionCommandType, payload: ExtensionCommands[ExtensionCommandType] }
     | { kind: 'panel:open-editor', editorURL: string, request: DocumentOpenRequest }
 
 export type BackgroundToPanel
@@ -26,18 +27,6 @@ export type BackgroundToPanel
 
 export interface ContentToBackground { kind: 'page', envelope: unknown }
 export interface BackgroundToContent { kind: 'to-page', envelope: DevtoolsEnvelope }
-
-const COMMAND_TYPES = new Set<string>([
-  'ext:connect',
-  'ext:disconnect',
-  'domain:subscribe',
-  'domain:unsubscribe',
-  'inspector:start',
-  'inspector:stop',
-  'inspector:pick',
-  'inspector:cancel-pick',
-  'inspector:unpin',
-])
 
 export function readPanelMessage(value: unknown): PanelToBackground | null {
   if (!isRecord(value)) {
@@ -50,9 +39,9 @@ export function readPanelMessage(value: unknown): PanelToBackground | null {
       return (value.frameId === 'all' || (Number.isInteger(value.frameId) && (value.frameId as number) >= 0))
         && typeof value.sessionId === 'string'
         && value.sessionId.length <= 128
-        && typeof value.type === 'string'
-        && COMMAND_TYPES.has(value.type)
-        && isRecord(value.payload)
+        && (value.protocol === undefined || Number.isInteger(value.protocol))
+        // Тип и payload проверяет тот же валидатор, что у клиента: отдельный список команд устаревал.
+        && isExtensionCommand(value.type, value.payload)
         ? value as PanelToBackground
         : null
     case 'panel:open-editor':

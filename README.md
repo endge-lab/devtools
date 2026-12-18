@@ -74,17 +74,33 @@ Open `chrome://extensions`, enable **Developer mode**, and use **Load unpacked**
 
 The content script runs only on `http(s)://localhost`, `127.0.0.1` and `*.localhost`, in all frames. The extension requests no permissions, reads only the inspected tab and never sends tokens, cookies or commands that change application state. Each frame with a client appears in the frame selector; a reload, HMR or navigation reconnects the panel automatically.
 
+## Instance tree
+
+Under a component runtime the tree shows mounted SFC components and tables. A table lists its
+rows from its data (`rows` + `row-key`, the same row id rule as the table renderers), so rows exist
+in the tree even when they are not rendered (virtualized or on another page). A row expands into
+cells by column (columns come from the `Column` definitions and the rendered cells); a cell shows its
+rendered content (elements, components with their input props, expressions) or, while the row is
+not rendered, the column template. Rendered content is bound to its row and column by cell metadata
+(`registerSFCInspectionTableCell` in `@endge/ui-vue`) or, for application table renderers, by the
+render scope `…/table:<node>/row:<key>/column:<key>`, so picking on the page reveals
+table → row → cell → element. Selecting or hovering a node outlines it on the page (a row is the union
+of its rendered cells, a composition the union of its component runtimes). Rows in a component's
+input props link to table rows: hover outlines the row, the crosshair selects it in the tree.
+
 ## Protocol
 
-`src/protocol` contains the versioned read-only contract (`DEVTOOLS_PROTOCOL = 3`). Every message is validated on receipt by the client, the content script, the service worker and the panel. Values travel as encoded data (`undefined`, `null`, truncation and cycles are explicit); HTML strings are rendered as text.
+`src/protocol` contains the versioned read-only contract (`DEVTOOLS_PROTOCOL = 3`, supported from `DEVTOOLS_PROTOCOL_MIN = 3`; the Configurator contract `editor:hello` / `editor:open-document` is versioned separately as `EDITOR_PROTOCOL = 3`).
 
-## Measuring overhead
+Compatibility policy — the extension and the client in an application are updated independently:
 
-Gauge button in the header → **Проекция**:
+- Additive changes (a new optional field, a new message or command type) keep the protocol number. Receivers ignore unknown message types and fields; fields missing from an older peer get defaults (`normalizeClientEnvelope`). An older client simply lacks the new feature (for example, table rows), it does not break the panel.
+- Only a breaking change (changed meaning or required shape of an existing message) bumps `DEVTOOLS_PROTOCOL`. Keep `DEVTOOLS_PROTOCOL_MIN` at the oldest generation the code still handles; raise it only when that support is removed.
+- Both sides accept any version in `[MIN, CURRENT]` and talk on the lower common one: the panel answers a frame on the version of its `client:hello`, the client answers on the version of the last `ext:connect`. A peer outside the range gets an explicit message: update the extension (page is newer) or update `@endge/devtools` in the application (page is older).
+- The service worker validates panel commands with the same `readExtensionCommand` as the client and the content script, so a new command needs no separate allowlist. Every message is validated on receipt by the client, the content script, the service worker and the panel. Values travel as encoded data (`undefined`, `null`, truncation and cycles are explicit); HTML strings are rendered as text.
 
-- `lazy` (default) — the session stores raw inputs and projects only the selected node;
-- `eager` — the Core behavior used by Configurator Runtime Preview, for comparison.
+## Inspection cost
 
-The panel shows the number of registered nodes, registrations and the time spent in the inspection sink. To compare: open a large table, start the inspector in `lazy`, scroll / switch views, note the sink time; repeat in `eager`; then stop the inspector and use the Performance panel to confirm no work is left.
+The panel starts the inspection session in `lazy` projection: the session stores raw inputs and projects only the selected node. To measure the overhead, use the Performance panel with the inspection on and after «Выключить инспекцию компонентов» (no work should be left).
 
 Licensed under the [Apache License 2.0](LICENSE).

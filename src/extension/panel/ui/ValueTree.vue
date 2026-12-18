@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { EncodedValue } from '../../../protocol/value'
-import { Braces, ChevronRight } from '@lucide/vue'
+import { Braces, ChevronRight, Crosshair } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import { vTip } from '../tooltip'
 
 export type ValueLoader = (path: string[], offset: number) => Promise<EncodedValue | null>
+// Элемент массива можно найти на странице: hover подсвечивает, select выбирает, leave снимает.
+export type ValueLocator = (path: string[], mode: 'hover' | 'select' | 'leave') => void
 
 defineOptions({ name: 'ValueTree' })
 
@@ -21,13 +23,25 @@ const props = withDefaults(defineProps<{
   loader?: ValueLoader | null
   // Новая ревизия данных: раскрытые ленивые ветви перечитываются.
   revision?: number
-}>(), { name: null, depth: 0, root: false, hint: null, path: () => [], loader: null, revision: 0 })
+  locator?: ValueLocator | null
+  // Узел — элемент массива: для него доступен поиск на странице.
+  item?: boolean
+}>(), { name: null, depth: 0, root: false, hint: null, path: () => [], loader: null, revision: 0, locator: null, item: false })
 
 const expanded = ref(false)
 const loaded = ref<EncodedValue | null>(null)
 const loading = ref(false)
 
 const effective = computed<EncodedValue>(() => props.value.t === 'lazy' ? loaded.value ?? props.value : props.value)
+
+const locatable = computed(() => Boolean(props.locator) && props.item && (effective.value.t === 'object' || (props.value.t === 'lazy' && props.value.kind !== 'array')))
+const childItems = computed(() => effective.value.t === 'array')
+
+function locate(mode: 'hover' | 'select' | 'leave'): void {
+  if (locatable.value) {
+    props.locator!(props.path, mode)
+  }
+}
 
 const children = computed<Array<[string, EncodedValue]>>(() => {
   const value = effective.value
@@ -144,7 +158,7 @@ const valueTitle = computed(() => {
 <template>
   <div class="value-tree">
     <template v-if="root">
-      <ValueTree v-for="[key, child] in children" :key="key" :name="key" :value="child" :depth="0" :path="[...path, key]" :loader="loader" :revision="revision" />
+      <ValueTree v-for="[key, child] in children" :key="key" :name="key" :value="child" :depth="0" :path="[...path, key]" :loader="loader" :revision="revision" :locator="locator" :item="childItems" />
       <div v-if="omitted" class="more">
         ещё {{ omitted }}
       </div>
@@ -153,18 +167,21 @@ const valueTitle = computed(() => {
       </div>
     </template>
     <template v-else>
-      <div class="row" :class="{ clickable: expandable }" :style="{ paddingLeft: `${depth * 12}px` }" @click="toggle">
+      <div class="row" :class="{ clickable: expandable }" :style="{ paddingLeft: `${depth * 12}px` }" @click="toggle" @mouseenter="locate('hover')" @mouseleave="locate('leave')">
         <span class="twisty"><ChevronRight v-if="expandable" :size="11" :class="{ open: expanded }" /></span>
         <span v-if="name !== null" class="key">{{ name }}</span>
         <span v-if="name !== null" class="colon">:</span>
         <span v-tip="valueTitle" class="value" :class="valueClass">{{ summary }}<template v-if="value.t === 'string' && value.truncated">…</template></span>
         <span v-if="hint" v-tip="hint" class="hint"><Braces :size="11" /></span>
+        <button v-if="locatable" v-tip="'Показать строку в таблице на странице и в дереве'" type="button" class="locate" @click.stop="locate('select')">
+          <Crosshair :size="11" />
+        </button>
       </div>
       <template v-if="expandable && expanded">
         <div v-if="loading && !children.length" class="more" :style="{ paddingLeft: `${(depth + 1) * 12 + 14}px` }">
           загрузка…
         </div>
-        <ValueTree v-for="[key, child] in children" :key="key" :name="key" :value="child" :depth="depth + 1" :path="[...path, key]" :loader="loader" :revision="revision" />
+        <ValueTree v-for="[key, child] in children" :key="key" :name="key" :value="child" :depth="depth + 1" :path="[...path, key]" :loader="loader" :revision="revision" :locator="locator" :item="childItems" />
         <div v-if="canLoadMore" class="more" :style="{ paddingLeft: `${(depth + 1) * 12 + 14}px` }">
           <button v-tip="'Загрузить следующие 50 элементов'" type="button" class="link" :disabled="loading" @click="loadMore">
             показать ещё (осталось {{ omitted }})
@@ -196,6 +213,9 @@ const valueTitle = computed(() => {
 .hint { display: inline-flex; margin-left: 4px; color: var(--muted); cursor: help; }
 .more, .none { color: var(--muted); font: 11px/18px ui-monospace, SFMono-Regular, Menlo, monospace; }
 .more { padding-left: 14px; }
+.locate { display: none; align-items: center; margin-left: 6px; padding: 0 3px; border: 0; border-radius: 3px; background: transparent; color: var(--accent); cursor: pointer; }
+.row:hover .locate { display: inline-flex; }
+.locate:hover { background: var(--accent-bg); }
 .link { padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; }
 .link:hover { text-decoration: underline; }
 </style>

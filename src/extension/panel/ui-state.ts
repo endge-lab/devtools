@@ -10,12 +10,12 @@ export const uiState = reactive({
   // Выбранная строка дерева: детали показываются под деревом.
   selected: null as string | null,
   filter: '',
-  hideNotStarted: false,
+  // Незапущенные runtime скрыты по умолчанию: дерево показывает то, что сейчас работает.
+  hideNotStarted: true,
   // Высота панели деталей в пикселях; null — по умолчанию.
   detailsHeight: null as number | null,
   // Открытые секции карточек (ключ секции -> открыта).
   sections: {} as Record<string, boolean>,
-  perfOpen: false,
 })
 
 export function sectionOpen(key: string, fallback: boolean): boolean {

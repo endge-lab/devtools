@@ -3,7 +3,7 @@ import type { FrameState } from '../connection'
 import type { DomainFocus } from '../focus'
 import type { TreeNode } from '../tree-model'
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown, EyeOff, Hand, Orbit, Play, Search, SlidersHorizontal } from '@lucide/vue'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { componentsKey, sendCommand } from '../connection'
 import { FOCUS_LABELS } from '../focus'
 import { vTip } from '../tooltip'
@@ -11,7 +11,6 @@ import { uiState } from '../ui-state'
 import { isOpen, setOpen } from '../use-tree'
 import IconButton from './IconButton.vue'
 import { typePresentation } from './presentation'
-import Section from './Section.vue'
 import StatusIcon from './StatusIcon.vue'
 
 const props = defineProps<{
@@ -50,7 +49,7 @@ const kept = computed<Kept[]>(() => {
       }
       const children = visit(node.children)
       if (query.value && node.kind !== 'info') {
-        const texts = [node.title, node.subtitle, node.domain?.identity, node.component?.item.identity]
+        const texts = [node.title, node.subtitle, node.domain?.identity, node.component?.item.identity, node.chip]
         if (!texts.some(text => text?.toLowerCase().includes(query.value)) && children.length === 0) {
           continue
         }
@@ -83,22 +82,49 @@ const rows = computed<Row[]>(() => {
   return result
 })
 
-// Ленивая загрузка: раскрытые узлы запрашивают свои компоненты; после перерисовки страницы — заново.
-const requested = new Set<string>()
-watch(() => props.frame.componentsRevision, () => requested.clear())
-watch([rows, () => props.frame.componentsRevision], () => {
+// Ленивая загрузка: раскрытые узлы запрашивают свои списки; после перерисовки страницы — заново.
+// Запрос помнит frame и ревизию: после остановки инспекции, переподключения или смены frame
+// списки сбрасываются, и отметка «уже запрошено» не должна оставлять вечную загрузку.
+const requested = new Map<string, string>()
+const RETRY_MS = 3_000
+let retryTimer: ReturnType<typeof setTimeout> | null = null
+function requestLists(): void {
+  const frame = props.frame
+  const generation = `${frame.key}#${frame.componentsRevision}`
+  const now = Date.now()
+  let waiting = false
   for (const row of rows.value) {
     const lazy = row.node.lazy
     if (!row.open || !lazy) {
       continue
     }
     const key = componentsKey(lazy.runtimeId, lazy.parentId)
-    if (!requested.has(key)) {
-      requested.add(key)
-      sendCommand(props.frame, 'components:list', { runtimeId: lazy.runtimeId, parentId: lazy.parentId })
+    const loaded = Boolean(frame.components[key])
+    const previous = requested.get(key)
+    const [previousGeneration, previousAt] = previous ? previous.split('@') : [null, '0']
+    if (previousGeneration === generation && (loaded || now - Number(previousAt) < RETRY_MS)) {
+      waiting ||= !loaded
+      continue
     }
+    requested.set(key, `${generation}@${now}`)
+    sendCommand(frame, 'components:list', { runtimeId: lazy.runtimeId, parentId: lazy.parentId })
+    waiting = true
   }
-}, { immediate: true })
+  if (retryTimer) {
+    clearTimeout(retryTimer)
+    retryTimer = null
+  }
+  // Ответ мог потеряться (страница перезагрузилась): незагруженный список запрашивается повторно.
+  if (waiting) {
+    retryTimer = setTimeout(requestLists, RETRY_MS)
+  }
+}
+watch([rows, () => props.frame.componentsRevision, () => props.frame.key, () => props.frame.components], requestLists, { immediate: true })
+onBeforeUnmount(() => {
+  if (retryTimer) {
+    clearTimeout(retryTimer)
+  }
+})
 
 const runtimeTotals = computed(() => {
   const runtimes = domain.value.nodes.filter(node => node.kind === 'runtime' || node.kind === 'composition' || node.kind === 'host')
@@ -138,12 +164,15 @@ function collapseAll(): void {
   }
 }
 
-// Подсветка на странице при наведении; одно сообщение на смену строки.
-let highlighted: string | null = null
-function highlight(id: string | null): void {
-  if (id !== highlighted) {
-    highlighted = id
-    sendCommand(props.frame, 'inspector:highlight', { id })
+// Подсветка на странице при наведении: узел или все компоненты композиции; одно сообщение на смену строки.
+let highlighted = ''
+function highlight(node: TreeNode | null): void {
+  const id = node?.highlightId ?? null
+  const hostIds = id ? [] : node?.highlightHosts ?? []
+  const key = `${id ?? ''}|${hostIds.join(',')}`
+  if (key !== highlighted) {
+    highlighted = key
+    sendCommand(props.frame, 'inspector:highlight', { id, hostIds })
   }
 }
 
@@ -252,7 +281,7 @@ function tip(node: TreeNode): string {
         :style="{ paddingLeft: `${4 + row.depth * 14}px` }"
         @click="select(row)"
         @dblclick="toggle(row)"
-        @mouseenter="highlight(row.node.highlightId)"
+        @mouseenter="highlight(row.node)"
       >
         <span class="twisty" @click.stop="toggle(row)">
           <ChevronRight v-if="row.hasChildren" :size="12" :class="{ open: row.open }" />
@@ -262,7 +291,7 @@ function tip(node: TreeNode): string {
             <component :is="typePresentation(row.node.type).icon" :size="14" :stroke-width="1.8" :color="typePresentation(row.node.type).color" />
           </span>
           <span v-tip="row.node.title" class="title">{{ row.node.title }}</span>
-          <span v-if="row.node.subtitle" v-tip="'Имя runtime в композиции'" class="sub">{{ row.node.subtitle }}</span>
+          <span v-if="row.node.subtitle" v-tip="row.node.subtitleTip ? `${row.node.subtitleTip}\n${row.node.subtitle}` : row.node.subtitle" class="sub">{{ row.node.subtitle }}</span>
           <span v-if="row.node.chip" v-tip="row.node.kind === 'group' ? row.node.tip : `Ключ повтора: ${row.node.chip}`" class="chip-small">{{ row.node.chip }}</span>
           <span v-if="row.node.manual" v-tip="'Активация вручную: запускается по событию, а не при старте'" class="manual"><Hand :size="11" /></span>
           <span class="spacer" />
@@ -273,15 +302,6 @@ function tip(node: TreeNode): string {
       <div v-if="rows.length === 0" class="tree-empty">
         {{ query ? 'Ничего не найдено' : 'Нет runtime' }}
       </div>
-
-      <Section v-if="domain.destroyed.length" id="tree:destroyed" title="Недавно остановленные" :count="domain.destroyed.length" :default-open="false">
-        <div v-for="host in [...domain.destroyed].reverse()" :key="`${host.id}:${host.removedAt}`" v-tip="`${typePresentation(host.type).label}\n${host.identity}`" class="destroyed">
-          <component :is="typePresentation(host.type).icon" :size="13" :color="typePresentation(host.type).color" />
-          <span class="title">{{ host.title }}</span>
-          <span class="spacer" />
-          <span class="faint">{{ new Date(host.removedAt).toLocaleTimeString() }}</span>
-        </div>
-      </Section>
     </div>
   </div>
 </template>
@@ -323,5 +343,4 @@ function tip(node: TreeNode): string {
 .spacer { flex: 1; }
 .faint { color: var(--muted); }
 .tree-empty { padding: 16px; color: var(--muted); text-align: center; }
-.destroyed { display: flex; align-items: center; gap: 6px; height: 20px; }
 </style>

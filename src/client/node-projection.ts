@@ -11,7 +11,7 @@ const MAX_PATH = 64
 /**
  * Лёгкая сводка узла для наведения: без проекции props.
  */
-export function projectSummary(session: SFCRenderInspectionSession, id: string, exact: boolean): NodeSummary | null {
+export function projectSummary(session: SFCRenderInspectionSession, id: string, exact: boolean, label: string | null = null): NodeSummary | null {
   const header = session.getNodeHeader(id)
   if (!header) {
     return null
@@ -21,16 +21,53 @@ export function projectSummary(session: SFCRenderInspectionSession, id: string, 
     id,
     component,
     componentTitle: createTitleResolver()('component', component),
+    label,
     kind: header.kind,
     tag: header.tag,
     exact,
   }
 }
 
+export interface SyntheticProjection {
+  id: string
+  // Таблица, к которой относится строка или колонка.
+  anchorId: string
+  kind: 'row' | 'cell'
+  label: string
+  props: Record<string, unknown>
+  locals: Record<string, unknown>
+  iteration: { key: unknown, index: unknown } | null
+  updatedAt: number
+}
+
+/**
+ * Проекция строки, колонки или группы колонок таблицы: renderer их не регистрирует,
+ * поэтому значения собираются из ячеек, а контекст берётся у таблицы.
+ */
+export function projectSyntheticDetails(session: SFCRenderInspectionSession, synthetic: SyntheticProjection, trail: string[]): NodeDetails | null {
+  const base = projectDetails(session, synthetic.anchorId, true, trail)
+  if (!base) {
+    return null
+  }
+  return {
+    ...base,
+    id: synthetic.id,
+    label: synthetic.label,
+    kind: synthetic.kind,
+    tag: synthetic.kind === 'row' ? 'Row' : 'Cell',
+    path: [...base.path, { id: synthetic.anchorId, kind: base.kind, tag: base.tag, componentIdentity: base.component, componentTitle: base.componentTitle }],
+    props: encodeRecord(synthetic.props),
+    locals: encodeRecord(synthetic.locals),
+    bindings: [],
+    iteration: synthetic.iteration ? { key: encodeValue(synthetic.iteration.key), index: encodeValue(synthetic.iteration.index) } : null,
+    updatedAt: synthetic.updatedAt,
+  }
+}
+
 /**
  * Полная проекция только выбранного узла. Значения уже ограничены session Core, здесь лишь кодируются.
  */
-export function projectDetails(session: SFCRenderInspectionSession, id: string, exact: boolean, trail: string[] = [id]): NodeDetails | null {
+export function projectDetails(session: SFCRenderInspectionSession, id: string, exact: boolean, trail: string[] = [id], label: string | null = null): NodeDetails | null {
   const node = session.getNode(id)
   if (!node) {
     return null
@@ -43,6 +80,7 @@ export function projectDetails(session: SFCRenderInspectionSession, id: string, 
     id,
     component,
     componentTitle: titles('component', component),
+    label,
     kind: node.kind,
     tag: node.tag,
     exact,

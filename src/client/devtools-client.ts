@@ -1,6 +1,6 @@
 import type { ClientMessages, ClientStatus, EditorMapping, EndgeLifecycleState, ExtensionEnvelope } from '../protocol/protocol'
 import { Endge } from '@endge/core'
-import { createEnvelope, isRecord, readEnvelopeHeader, readExtensionCommand } from '../protocol/protocol'
+import { createEnvelope, DEVTOOLS_PROTOCOL, isRecord, readEnvelopeHeader, readExtensionCommand } from '../protocol/protocol'
 import { captureDomain, captureEditorContext } from './domain-projection'
 import { HostDetailsWatcher } from './host-details'
 import { ElementInspector } from './inspector'
@@ -23,6 +23,8 @@ export class DevtoolsClient {
   private readonly _inspector: ElementInspector
   private readonly _hostDetails: HostDetailsWatcher
   private _connected = false
+  // Версия протокола исходящих сообщений: своя, пока расширение не подключилось на меньшей.
+  private _protocol = DEVTOOLS_PROTOCOL
   private _statePoll: ReturnType<typeof setInterval> | null = null
   private _lastStatusKey = ''
   private _domainSubscribed = false
@@ -36,6 +38,7 @@ export class DevtoolsClient {
       hover: node => this._post('inspector:hover', { node }),
       selection: selection => this._post('inspector:selection', selection),
       components: list => this._post('components:list', list),
+      notice: message => this._post('inspector:notice', { message }),
       componentsChanged: () => this._post('components:changed', {}),
     })
     this._hostDetails = new HostDetailsWatcher({
@@ -57,11 +60,16 @@ export class DevtoolsClient {
     }
     const command = readExtensionCommand(event.data)
     if (command) {
+      if (command.type === 'ext:connect') {
+        this._protocol = command.protocol
+      }
       this._handle(command)
       return
     }
-    // Расширение другой версии протокола: представляемся, чтобы панель показала несовместимость, а не «нет клиента».
+    // Расширение новее или старше: представляемся своей версией — расширение перейдёт на неё,
+    // если поддерживает, иначе покажет несовместимость, а не «нет клиента».
     if (readEnvelopeHeader(event.data, 'to-client').kind === 'incompatible' && isRecord(event.data) && event.data.type === 'ext:connect') {
+      this._protocol = DEVTOOLS_PROTOCOL
       this._sendHello()
     }
   }
@@ -98,7 +106,17 @@ export class DevtoolsClient {
         }
         return
       case 'inspector:highlight':
-        this._inspector.highlight(command.payload.id)
+        this._inspector.highlight(command.payload.id, command.payload.hostIds ?? [])
+        return
+      case 'inspector:locate-value':
+        if (this._readState() === 'ready') {
+          this._inspector.locateValue(command.payload.componentId, command.payload.path, command.payload.mode)
+        }
+        return
+      case 'inspector:mark':
+        if (this._readState() === 'ready') {
+          this._inspector.mark(command.payload.hostIds, command.payload.title)
+        }
         return
       case 'components:list':
         this._connect()
@@ -276,7 +294,7 @@ export class DevtoolsClient {
   }
 
   private _post<K extends keyof ClientMessages>(type: K, payload: ClientMessages[K]): void {
-    window.postMessage(createEnvelope('to-extension', this._sessionId, type, payload), window.location.origin)
+    window.postMessage(createEnvelope('to-extension', this._sessionId, type, payload, this._protocol), window.location.origin)
   }
 }
 

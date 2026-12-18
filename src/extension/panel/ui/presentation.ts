@@ -3,6 +3,8 @@ import {
   BookOpen,
   Braces,
   CircleAlert,
+  Code,
+  Columns2,
   Columns3,
   Cpu,
   Database,
@@ -20,9 +22,13 @@ import {
   Play,
   Puzzle,
   RadioTower,
+  Rows3,
   Send,
   SlidersHorizontal,
   Square,
+  SquareDashed,
+  Table2,
+  Variable,
   Zap,
 } from '@lucide/vue'
 
@@ -52,6 +58,14 @@ const TYPES: Record<string, TypePresentation> = {
   'style': { icon: Palette, color: '#d946ef', label: 'Стиль' },
   'history': { icon: History, color: '#64748b', label: 'История операций' },
   'data': { icon: Braces, color: '#64748b', label: 'Данные' },
+  // Экземпляры внутри компонента: таблица, её колонки и строки, ячейка и содержимое.
+  'table': { icon: Table2, color: '#0ea5e9', label: 'Таблица' },
+  'columns': { icon: Columns3, color: '#0ea5e9', label: 'Колонки таблицы' },
+  'column': { icon: Columns2, color: '#0ea5e9', label: 'Колонка' },
+  'row': { icon: Rows3, color: '#0ea5e9', label: 'Строка таблицы' },
+  'cell': { icon: SquareDashed, color: '#0ea5e9', label: 'Ячейка' },
+  'element': { icon: Code, color: '#64748b', label: 'Элемент' },
+  'value': { icon: Variable, color: '#64748b', label: 'Выражение' },
 }
 
 export function typePresentation(type: string): TypePresentation {
