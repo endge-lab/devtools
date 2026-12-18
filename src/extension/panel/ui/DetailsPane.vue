@@ -3,10 +3,10 @@ import type { DomainNode } from '../../../protocol/protocol'
 import type { EncodedValue } from '../../../protocol/value'
 import type { FrameState } from '../connection'
 import type { TreeNode } from '../tree-model'
-import type { ValueLoader } from './ValueTree.vue'
+import type { ValueLoader, ValueLocator } from './ValueTree.vue'
 import { ArrowDownToLine, ArrowUpFromLine, ExternalLink, Info, MousePointerClick, Repeat } from '@lucide/vue'
-import { computed } from 'vue'
-import { openEditor, panelState, requestHostValue } from '../connection'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { openEditor, panelState, requestHostValue, sendCommand } from '../connection'
 import { editorLink } from '../editor-link'
 import { vTip } from '../tooltip'
 import { isComponentRuntime } from '../tree-model'
@@ -61,6 +61,27 @@ const loader = computed<ValueLoader | null>(() => {
   }
 })
 
+// Строки во входных props компонента связаны со строками его таблиц: наведение подсвечивает
+// строку на странице, кнопка выбирает её в дереве.
+const locator = computed<ValueLocator | null>(() => {
+  const componentId = inspected.value?.kind === 'component' ? inspected.value.id : null
+  if (!componentId) {
+    return null
+  }
+  return (path, mode) => sendCommand(props.frame, 'inspector:locate-value', { componentId, path, mode })
+})
+
+// Пояснение клиента показывается несколько секунд.
+const now = ref(Date.now())
+const noticeTimer = setInterval(() => {
+  now.value = Date.now()
+}, 1_000)
+onBeforeUnmount(() => clearInterval(noticeTimer))
+const notice = computed(() => panelState.notice && now.value - panelState.notice.at < 6_000 ? panelState.notice.message : null)
+watch(() => panelState.notice, () => {
+  now.value = Date.now()
+})
+
 const sources = computed(() => (domain.value?.dependsOn ?? []).map(key => byKey.value.get(key)).filter(item => item !== undefined))
 const dependents = computed(() => domain.value ? domainNodes.value.filter(item => item.dependsOn.includes(domain.value!.key)) : [])
 
@@ -77,12 +98,54 @@ const facts = computed(() => {
   ].filter(item => item.value)
 })
 
+// Узел внутри компонента (таблица, строка, ячейка) открывает документ компонента-владельца.
 const documentRef = computed(() => {
   if (domain.value) {
     return domain.value.document
   }
   const item = props.node?.component?.item
-  return item ? { entityType: 'component-sfc', identity: item.identity } : null
+  if (!item) {
+    return null
+  }
+  if (item.kind === 'component') {
+    return { entityType: 'component-sfc', identity: item.identity }
+  }
+  return inspected.value ? { entityType: 'component-sfc', identity: inspected.value.componentIdentity } : null
+})
+
+const itemKind = computed(() => props.node?.component?.item.kind ?? null)
+const isComponent = computed(() => itemKind.value === 'component' || Boolean(domain.value && isComponentRuntime(domain.value)))
+
+// Разделы узла внутри компонента: что в нём и откуда значения.
+const instanceSections = computed(() => {
+  const node = inspected.value
+  const kind = itemKind.value
+  if (!node || !kind || kind === 'component') {
+    return []
+  }
+  switch (kind) {
+    case 'row':
+      return [{ id: 'row', title: 'Данные строки', hint: 'Объект строки, переданный таблице', value: node.props, open: true }]
+    case 'column':
+      return [
+        { id: 'column', title: 'Колонка', hint: 'Ключ и заголовок колонки', value: node.props, open: true },
+        { id: 'values', title: 'Значения в отрисованных строках', hint: 'Ключ строки → значение ячейки этой колонки', value: node.locals, open: true },
+      ]
+    case 'columns':
+      return [{ id: 'columns', title: 'Колонки', hint: 'Ключ колонки → заголовок', value: node.props, open: true }]
+    case 'cell':
+      return [
+        { id: 'cell', title: 'Ячейка', hint: 'Колонка, заголовок и значение поля строки', value: node.props, open: true },
+        { id: 'locals', title: 'Контекст ячейки', hint: 'Локальные значения шаблона: $row, $column, $cell, row, value…', value: node.locals, open: false },
+      ]
+    case 'table':
+      return [{ id: 'props', title: 'Свойства таблицы', hint: 'Вычисленные атрибуты Table', value: node.props, open: true }]
+    default:
+      return [
+        { id: 'props', title: 'Свойства', hint: 'Вычисленные атрибуты элемента', value: node.props, open: true },
+        { id: 'locals', title: 'Локальные значения', hint: 'Переменные шаблона в точке отрисовки', value: node.locals, open: false },
+      ]
+  }
 })
 const link = computed(() => editorLink(props.frame, documentRef.value))
 
@@ -92,9 +155,11 @@ const emptyReason = computed(() => {
     return null
   }
   if (selection?.frameKey === props.frame.key && selection.reason === 'removed') {
-    return 'Компонент размонтирован. Выберите его заново в дереве.'
+    return itemKind.value === 'row' || itemKind.value === 'cell'
+      ? 'Строка ушла с экрана (прокрутка или другая страница). Выберите её заново.'
+      : 'Узел больше не отрисован. Выберите его заново в дереве.'
   }
-  return 'Загрузка props…'
+  return 'Загрузка…'
 })
 
 function open(): void {
@@ -116,12 +181,13 @@ function selectDomain(key: string): void {
       <header class="head">
         <component :is="type.icon" :size="18" :stroke-width="1.8" :color="type.color" class="head-icon" />
         <div class="head-text">
-          <div v-tip="node.component ? `${node.component.item.title ?? node.component.item.identity}\n${node.component.item.identity}` : node.title" class="name">
+          <div v-tip="node.tip ?? node.title" class="name">
             {{ node.component?.item.title ?? node.component?.item.identity ?? node.title }}
           </div>
           <div class="badges">
             <span v-tip="'Тип'" class="badge">{{ type.label }}</span>
-            <span v-if="node.subtitle" v-tip="'Имя runtime в композиции'" class="badge mono">{{ node.subtitle }}</span>
+            <span v-if="node.subtitle" v-tip="node.subtitleTip ?? ''" class="badge mono">{{ node.subtitle }}</span>
+            <span v-if="inspected && itemKind && itemKind !== 'component'" v-tip="'Компонент, в котором отрисован узел'" class="badge">{{ inspected.componentTitle ?? inspected.component }}</span>
             <span v-if="node.component?.item.iterationKey" v-tip="'Ключ повтора (for, строка таблицы)'" class="badge mono"><Repeat :size="10" /> {{ node.component.item.iterationKey }}</span>
             <span v-if="status" v-tip="'Состояние lifecycle'" class="badge" :style="{ color: status.color }">
               <component :is="status.icon" :size="10" :stroke-width="2.5" :fill="status.running ? status.color : 'none'" />
@@ -139,13 +205,39 @@ function selectDomain(key: string): void {
         />
       </header>
 
+      <div v-if="notice" class="notice">
+        <Info :size="13" /> {{ notice }}
+      </div>
       <div class="sections">
-        <Section v-if="node.component || (domain && isComponentRuntime(domain))" id="details:props" title="Входные props">
-          <ValueTree v-if="inspected" :value="inspected.componentProps" root />
+        <Section v-if="isComponent" id="details:props" title="Входные props">
+          <ValueTree v-if="inspected" :value="inspected.componentProps" root :locator="locator" />
           <div v-else class="muted">
             {{ emptyReason ?? 'Раскройте компонент на странице, чтобы увидеть props.' }}
           </div>
         </Section>
+        <template v-else-if="node.component">
+          <div v-if="!inspected" class="muted pad">
+            {{ emptyReason }}
+          </div>
+          <Section v-for="section in instanceSections" :id="`details:${itemKind}:${section.id}`" :key="section.id" :title="section.title" :default-open="section.open">
+            <template #actions>
+              <span v-tip="section.hint" class="section-hint"><Info :size="12" /></span>
+            </template>
+            <ValueTree :value="section.value" root />
+          </Section>
+          <Section v-if="inspected && inspected.bindings.length" :id="`details:${itemKind}:bindings`" title="Привязки" :count="inspected.bindings.length">
+            <template #actions>
+              <span v-tip="'Атрибуты шаблона: выражение и его текущее значение'" class="section-hint"><Info :size="12" /></span>
+            </template>
+            <div v-for="binding in inspected.bindings" :key="binding.key" class="binding">
+              <div class="binding-head">
+                <b>{{ binding.key }}</b>
+                <code v-if="binding.source" v-tip="binding.reads.length ? `Читает: ${binding.reads.join(', ')}` : binding.source" class="binding-source">{{ binding.source }}</code>
+              </div>
+              <ValueTree :value="binding.value" root />
+            </div>
+          </Section>
+        </template>
 
         <template v-if="host">
           <div v-if="host.error" class="notice">
@@ -199,6 +291,10 @@ function selectDomain(key: string): void {
 .badge { display: inline-flex; align-items: center; gap: 3px; max-width: 220px; overflow: hidden; padding: 0 6px; border-radius: 10px; background: var(--chip); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .muted { color: var(--muted); }
+.pad { padding: 4px 8px; }
+.binding { padding: 2px 0 4px; }
+.binding-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.binding-source { overflow: hidden; color: var(--muted); font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
 .notice { display: flex; align-items: center; gap: 6px; margin: 4px 8px; padding: 4px 8px; border-radius: 4px; background: var(--warn-bg); }
 .section-hint { display: inline-flex; color: var(--muted); }
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 10px; margin: 0; }

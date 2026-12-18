@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { AppWindow, Crosshair, Gauge, LoaderCircle, PlugZap, Power, Route, TriangleAlert, Unplug } from '@lucide/vue'
+import { AppWindow, Crosshair, LoaderCircle, PlugZap, Power, Route, TriangleAlert, Unplug } from '@lucide/vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { componentsKey, frameLabel, panelState, PROTOCOL_VERSION, selectedFrame, sendCommand } from '../connection'
+import { componentsKey, frameLabel, panelState, PROTOCOL_MIN, PROTOCOL_VERSION, selectedFrame, sendCommand } from '../connection'
 import { vTip } from '../tooltip'
 import { isComponentRuntime } from '../tree-model'
 import { uiState } from '../ui-state'
@@ -36,7 +36,10 @@ interface Status {
 // Состояние подключения: в шапке — точка с подсказкой, в теле — пустое состояние с объяснением.
 const status = computed<Status>(() => {
   if (panelState.incompatibleProtocol !== null && liveFrames.value.length === 0) {
-    return { tone: 'err', icon: TriangleAlert, title: 'Версии клиента и расширения не совпадают', detail: `Страница использует протокол v${panelState.incompatibleProtocol}, расширение — v${PROTOCOL_VERSION}. Обновите @endge/devtools в приложении, перезапустите его dev-сервер и перезагрузите расширение.` }
+    const newer = panelState.incompatibleProtocol > PROTOCOL_VERSION
+    return newer
+      ? { tone: 'err', icon: TriangleAlert, title: 'Расширение устарело', detail: `Страница использует протокол v${panelState.incompatibleProtocol}, расширение поддерживает до v${PROTOCOL_VERSION}. Обновите расширение Endge DevTools.` }
+      : { tone: 'err', icon: TriangleAlert, title: 'Клиент в приложении слишком старый', detail: `Страница использует протокол v${panelState.incompatibleProtocol}, расширение поддерживает от v${PROTOCOL_MIN}. Обновите @endge/devtools в приложении и перезапустите его dev-сервер.` }
   }
   if (panelState.port === 'lost') {
     return { tone: 'wait', icon: LoaderCircle, title: 'Переподключение к расширению…', detail: null }
@@ -108,12 +111,14 @@ const domainLate = computed(() => Boolean(frame.value && !frame.value.domain && 
 
 // Выбор в дереве → клиент: данные runtime и props компонента (или корня runtime).
 let pinned: string | null = null
+let marked = ''
 let selectedHost: string | null = null
 let expectedPin: string | null = null
 watch([() => uiState.selected, rootId, () => frame.value?.key], () => {
   const current = frame.value
   if (!current || current.disconnected || current.status?.state !== 'ready') {
     pinned = null
+    marked = ''
     selectedHost = null
     return
   }
@@ -135,6 +140,13 @@ watch([() => uiState.selected, rootId, () => frame.value?.key], () => {
   else if (!target && pinned) {
     pinned = null
     sendCommand(current, 'inspector:unpin', {})
+  }
+  // Композиция без своего корневого компонента подсвечивается объединением компонентов внутри неё.
+  const hostIds = !target && node?.domain ? node.highlightHosts : []
+  const markKey = hostIds.join(',')
+  if (markKey !== marked) {
+    marked = markKey
+    sendCommand(current, 'inspector:mark', { hostIds, title: hostIds.length ? node?.title ?? null : null })
   }
 })
 
@@ -161,9 +173,9 @@ watch(() => panelState.selection?.node, (node) => {
   const trail = node.trail
   for (let index = 1; index < trail.length; index += 1) {
     const listParent = index === 1 ? null : trail[index - 1]!
-    const identity = current.components[componentsKey(node.runtimeId, listParent)]?.items.find(item => item.id === trail[index])?.identity
-    if (identity) {
-      setOpen(`g:${node.runtimeId}|${listParent ?? ''}|${identity}`, true)
+    const item = current.components[componentsKey(node.runtimeId, listParent)]?.items.find(candidate => candidate.id === trail[index])
+    if (item?.kind === 'component') {
+      setOpen(`g:${node.runtimeId}|${listParent ?? ''}|${item.identity}`, true)
     }
     if (index < trail.length - 1) {
       setOpen(`c:${trail[index]}`, true)
@@ -190,6 +202,7 @@ function stopInspection(): void {
   for (const item of readyFrames.value) {
     sendCommand(item, 'inspector:stop', {})
     item.components = {}
+    item.componentsRevision += 1
   }
   pinned = null
   panelState.selection = null
@@ -241,6 +254,7 @@ function startResize(event: PointerEvent): void {
       <span v-if="picking" class="hover-info">
         <template v-if="hover">
           <b>{{ hover.componentTitle ?? hover.component }}</b>
+          <span v-if="hover.label" class="faint">› {{ hover.label }}</span>
         </template>
         <span v-else class="faint">Наведите на элемент страницы…</span>
       </span>
@@ -254,24 +268,8 @@ function startResize(event: PointerEvent): void {
       </label>
       <span class="spacer" />
       <IconButton v-if="inspecting" :icon="Power" label="Выключить инспекцию компонентов" hint="Снимает подсветку и освобождает данные компонентов на странице" @click="stopInspection" />
-      <IconButton :icon="Gauge" label="Накладные расходы инспекции" hint="Режим проекции и время регистрации узлов" :active="uiState.perfOpen" @click="uiState.perfOpen = !uiState.perfOpen" />
       <span v-tip="status.detail ? `${status.title}\n${status.detail}` : status.title" class="status-dot" :class="status.tone" :aria-label="status.title" />
     </header>
-
-    <div v-if="uiState.perfOpen" class="perf">
-      <label v-tip="'lazy — props копируются только для выбранного узла (по умолчанию).\neager — при каждой регистрации, как в Configurator; для сравнения накладных расходов.'">
-        Проекция
-        <select v-model="panelState.projection" :disabled="inspecting">
-          <option value="lazy">lazy</option>
-          <option value="eager">eager</option>
-        </select>
-      </label>
-      <span v-for="item in readyFrames.filter(entry => entry.inspector?.active)" :key="item.key">
-        <template v-if="readyFrames.length > 1">{{ frameLabel(item) }}: </template>
-        узлов {{ item.inspector!.nodes }} · регистраций {{ item.inspector!.registrations }} · {{ item.inspector!.registrationMs }} мс
-      </span>
-      <span v-if="!inspecting" class="faint">Инспекция включится при раскрытии компонентов или выборе на странице.</span>
-    </div>
 
     <div v-for="notice in notices" :key="notice" class="notice">
       {{ notice }}
@@ -335,8 +333,6 @@ button.primary:disabled { opacity: .5; }
 .status-dot.ok { background: var(--ok); }
 .status-dot.wait { background: var(--warn); }
 .status-dot.err { background: var(--err); }
-.perf { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 4px 8px; border-bottom: 1px solid var(--border); font-size: 11px; }
-.perf select { margin-left: 4px; }
 .notice { padding: 5px 8px; background: var(--warn-bg); }
 .main { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .tree-pane { flex: 1; min-height: 0; }

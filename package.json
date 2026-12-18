@@ -1,7 +1,7 @@
 {
   "name": "@endge/devtools",
   "type": "module",
-  "version": "0.1.1-dev.10",
+  "version": "0.2.0-dev.14",
   "packageManager": "pnpm@10.14.0",
   "description": "Browser DevTools for inspecting live Endge runtimes and SFC component props.",
   "license": "Apache-2.0",

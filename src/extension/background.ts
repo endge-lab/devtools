@@ -51,7 +51,7 @@ function connectPanel(port: chrome.runtime.Port): void {
       return
     }
     if (message.kind === 'panel:command') {
-      broadcast(tabId, message.frameId, message.sessionId, message.type, message.payload)
+      broadcast(tabId, message.frameId, message.sessionId, message.type, message.payload, message.protocol)
     }
     else {
       void openEditor(port, message.editorURL, message.request)
@@ -117,8 +117,8 @@ function connectContent(port: chrome.runtime.Port): void {
   }
 }
 
-function broadcast(tabId: number, frameId: number | 'all', sessionId: string, type: string, payload: unknown): void {
-  const envelope = createEnvelope('to-client', sessionId || 'extension', type, payload)
+function broadcast(tabId: number, frameId: number | 'all', sessionId: string, type: string, payload: unknown, protocol?: number): void {
+  const envelope = createEnvelope('to-client', sessionId || 'extension', type, payload, protocol)
   for (const entry of contents) {
     if (entry.tabId === tabId && (frameId === 'all' || entry.frameId === frameId)) {
       sendToContent(entry, envelope)

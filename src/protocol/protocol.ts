@@ -8,7 +8,22 @@ import { isEncodedValue } from './value'
 export const DEVTOOLS_CHANNEL = 'endge-devtools'
 // v2: «Домен» передаётся деревом nodes (Composition IR + живые hosts) вместо hosts/compositions/scopes.
 // v3: единое дерево — ленивые SFC-компоненты runtime, выбор узла, данные runtime по путям.
+/**
+ * Поколение протокола клиент ↔ расширение. Меняется только при несовместимых изменениях.
+ *
+ * Политика совместимости:
+ * - добавление полей и новых типов сообщений/команд — без смены версии: получатель игнорирует
+ *   неизвестные типы и поля, а отсутствующие у старой стороны поля заполняет значениями по умолчанию;
+ * - несовместимое изменение (смысл или обязательная форма существующего сообщения) повышает
+ *   `DEVTOOLS_PROTOCOL`; `DEVTOOLS_PROTOCOL_MIN` поднимается, только когда старое поколение
+ *   больше не поддерживается;
+ * - стороны принимают любую версию из диапазона и договариваются о меньшей общей:
+ *   расширение отвечает клиенту на версии его hello, клиент — на версии последнего ext:connect.
+ */
 export const DEVTOOLS_PROTOCOL = 3
+export const DEVTOOLS_PROTOCOL_MIN = 3
+// Контракт с Configurator (`editor:hello`, `editor:open-document`) версионируется отдельно от панели.
+export const EDITOR_PROTOCOL = 3
 
 export type DevtoolsDirection = 'to-extension' | 'to-client' | 'to-editor'
 
@@ -116,6 +131,8 @@ export interface NodeSummary {
   component: string
   // displayName документа компонента.
   componentTitle: string | null
+  // Подпись узла дерева: колонка ячейки, «Строка 3», тег элемента; для компонента — null.
+  label: string | null
   kind: string
   tag: string
   exact: boolean
@@ -159,11 +176,19 @@ export interface NodeDetails extends NodeSummary {
   trail: string[]
 }
 
-// Экземпляр SFC-компонента в дереве runtime (только смонтированные).
+// Узел дерева экземпляров: компонент, таблица с колонками и строками, ячейка и её содержимое.
+export type InstanceKind = 'component' | 'table' | 'columns' | 'column' | 'row' | 'cell' | 'element' | 'value'
+
+export const INSTANCE_KINDS: readonly InstanceKind[] = ['component', 'table', 'columns', 'column', 'row', 'cell', 'element', 'value']
+
+// Смонтированный экземпляр в дереве runtime (только отрисованные).
 export interface ComponentItem {
   id: string
+  kind: InstanceKind
   identity: string
   title: string | null
+  // Короткая подпись: значение ячейки, ключ колонки, число строк.
+  subtitle: string | null
   // Ключ повтора (for, строка таблицы), если экземпляр создан в цикле.
   iterationKey: string | null
   hasChildren: boolean
@@ -177,6 +202,8 @@ export interface ComponentList {
   items: ComponentItem[]
   omitted: number
   reason?: string
+  // Пояснение к списку: например, сколько строк таблицы не отрисовано.
+  note?: string
 }
 
 // Секция данных runtime: значение верхнего уровня, вложенные ветви догружаются по пути.
@@ -231,6 +258,8 @@ export interface ClientMessages {
   'inspector:hover': { node: NodeSummary | null }
   'inspector:selection': InspectorSelection
   'components:list': ComponentList
+  // Короткое пояснение для пользователя: например, строка не отрисована.
+  'inspector:notice': { message: string }
   // Смонтированные компоненты изменились: панель перезапрашивает раскрытые списки.
   'components:changed': Record<string, never>
   'host:details': HostDetails
@@ -250,7 +279,13 @@ export interface ExtensionCommands {
   'inspector:cancel-pick': Record<string, never>
   'inspector:unpin': Record<string, never>
   'inspector:pin': { id: string }
-  'inspector:highlight': { id: string | null }
+  // Временная подсветка: экземпляр или объединение runtime (композиция и её компоненты).
+  'inspector:highlight': { id: string | null, hostIds?: string[] }
+  // Значение из входных props компонента (например, `rows/3`) → строка таблицы:
+  // hover подсвечивает её на странице, select выбирает в дереве, leave снимает подсветку.
+  'inspector:locate-value': { componentId: string, path: string[], mode: 'hover' | 'select' | 'leave' }
+  // Постоянная подсветка выбранной композиции, пока не выбран экземпляр.
+  'inspector:mark': { hostIds: string[], title: string | null }
   'components:list': { runtimeId: string, parentId: string | null }
   'host:select': { hostId: string | null }
   'host:value': { requestId: number, hostId: string, revision: number, path: string[], offset: number }
@@ -277,8 +312,25 @@ export function createEnvelope<TType extends string, TPayload>(
   sessionId: string,
   type: TType,
   payload: TPayload,
+  protocol?: number,
 ): DevtoolsEnvelope<TType, TPayload> {
-  return { channel: DEVTOOLS_CHANNEL, protocol: DEVTOOLS_PROTOCOL, direction, sessionId, type, payload }
+  const [min, max] = protocolRange(direction, type)
+  const version = protocol !== undefined && protocol >= min && protocol <= max ? protocol : max
+  return { channel: DEVTOOLS_CHANNEL, protocol: version, direction, sessionId, type, payload }
+}
+
+/**
+ * Версия, на которой говорить с собеседником: меньшая из его и своей, если она поддерживается.
+ */
+export function negotiateProtocol(peer: number): number | null {
+  const version = Math.min(peer, DEVTOOLS_PROTOCOL)
+  return Number.isInteger(version) && version >= DEVTOOLS_PROTOCOL_MIN ? version : null
+}
+
+function protocolRange(direction: DevtoolsDirection, type: unknown): [number, number] {
+  return direction === 'to-editor' || type === 'editor:hello'
+    ? [EDITOR_PROTOCOL, EDITOR_PROTOCOL]
+    : [DEVTOOLS_PROTOCOL_MIN, DEVTOOLS_PROTOCOL]
 }
 
 export type EnvelopeReadResult<T>
@@ -293,8 +345,12 @@ export function readEnvelopeHeader(value: unknown, direction: DevtoolsDirection)
   if (!isRecord(value) || value.channel !== DEVTOOLS_CHANNEL || value.direction !== direction) {
     return { kind: 'ignored' }
   }
-  if (value.protocol !== DEVTOOLS_PROTOCOL) {
-    return typeof value.protocol === 'number' ? { kind: 'incompatible', protocol: value.protocol } : { kind: 'ignored' }
+  if (typeof value.protocol !== 'number') {
+    return { kind: 'ignored' }
+  }
+  const [min, max] = protocolRange(direction, value.type)
+  if (value.protocol < min || value.protocol > max) {
+    return { kind: 'incompatible', protocol: value.protocol }
   }
   if (!isId(value.sessionId) || typeof value.type !== 'string' || !isRecord(value.payload)) {
     return { kind: 'ignored' }
@@ -328,7 +384,13 @@ export function readExtensionCommand(value: unknown): ExtensionEnvelope | null {
     case 'inspector:pin':
       return isRecord(payload) && isId(payload.id) ? header.envelope as ExtensionEnvelope : null
     case 'inspector:highlight':
-      return isRecord(payload) && (payload.id === null || isId(payload.id)) ? header.envelope as ExtensionEnvelope : null
+      return isRecord(payload) && (payload.id === null || isId(payload.id)) && (payload.hostIds === undefined || isList(payload.hostIds, isId)) ? header.envelope as ExtensionEnvelope : null
+    case 'inspector:locate-value':
+      return isRecord(payload) && isId(payload.componentId) && isPath(payload.path) && ['hover', 'select', 'leave'].includes(payload.mode as string)
+        ? header.envelope as ExtensionEnvelope
+        : null
+    case 'inspector:mark':
+      return isRecord(payload) && isList(payload.hostIds, isId) && isNullableText(payload.title) ? header.envelope as ExtensionEnvelope : null
     case 'components:list':
       return isRecord(payload) && isId(payload.runtimeId) && (payload.parentId === null || isId(payload.parentId)) ? header.envelope as ExtensionEnvelope : null
     case 'host:select':
@@ -376,6 +438,8 @@ export function readClientMessage(value: unknown): EnvelopeReadResult<ClientEnve
         return isComponentList(payload)
       case 'components:changed':
         return true
+      case 'inspector:notice':
+        return isRecord(payload) && isText(payload.message)
       case 'host:details':
         return isRecord(payload) && isId(payload.hostId) && isCount(payload.revision)
           && isList(payload.sections, item => isRecord(item) && ['data', 'inputs', 'outputs'].includes(item.key as string) && isEncodedValue(item.value))
@@ -399,7 +463,40 @@ export function readClientMessage(value: unknown): EnvelopeReadResult<ClientEnve
         return false
     }
   })()
-  return valid ? { kind: 'ok', envelope: header.envelope as ClientEnvelope } : { kind: 'ignored' }
+  return valid ? { kind: 'ok', envelope: normalizeClientEnvelope(header.envelope as ClientEnvelope) } : { kind: 'ignored' }
+}
+
+// Поля, добавленные позже: у клиента старой сборки их нет, панель получает значения по умолчанию.
+function normalizeClientEnvelope(envelope: ClientEnvelope): ClientEnvelope {
+  switch (envelope.type) {
+    case 'components:list':
+      return {
+        ...envelope,
+        payload: {
+          ...envelope.payload,
+          items: envelope.payload.items.map(item => ({
+            ...item,
+            kind: INSTANCE_KINDS.includes(item.kind) ? item.kind : 'component',
+            subtitle: item.subtitle ?? null,
+          })),
+        },
+      }
+    case 'inspector:hover':
+    case 'inspector:selection':
+      return envelope.payload.node && envelope.payload.node.label === undefined
+        ? { ...envelope, payload: { ...envelope.payload, node: { ...envelope.payload.node, label: null } } } as ClientEnvelope
+        : envelope
+    default:
+      return envelope
+  }
+}
+
+/**
+ * Проверяет команду панели в service worker тем же валидатором, что клиент и content script.
+ */
+export function isExtensionCommand(type: unknown, payload: unknown): type is ExtensionCommandType {
+  return typeof type === 'string'
+    && readExtensionCommand(createEnvelope('to-client', 'extension', type, payload)) !== null
 }
 
 export function isDocumentOpenRequest(value: unknown): value is DocumentOpenRequest {
@@ -506,10 +603,13 @@ function isComponentList(value: unknown): value is ComponentList {
     && (value.rootId === null || isId(value.rootId))
     && isCount(value.omitted)
     && (value.reason === undefined || isText(value.reason))
+    && (value.note === undefined || isText(value.note))
     && isList(value.items, item => isRecord(item)
       && isId(item.id)
+      && (item.kind === undefined || typeof item.kind === 'string')
       && typeof item.identity === 'string'
       && isNullableText(item.title)
+      && (item.subtitle === undefined || isNullableText(item.subtitle))
       && isNullableText(item.iterationKey)
       && typeof item.hasChildren === 'boolean')
 }
@@ -538,6 +638,7 @@ function isNodeSummary(value: unknown): value is NodeSummary {
     && isId(value.id)
     && typeof value.component === 'string'
     && isNullableText(value.componentTitle)
+    && (value.label === undefined || isNullableText(value.label))
     && typeof value.kind === 'string'
     && typeof value.tag === 'string'
     && typeof value.exact === 'boolean'

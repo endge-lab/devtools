@@ -1,24 +1,28 @@
 import type { SFCRenderInspectionAttachment, SFCRenderInspectionSessionLike } from '@endge/core'
-import type { ComponentList, InspectorSelection, InspectorState, NodeSummary } from '../protocol/protocol'
+import type { ComponentList, InspectorSelection, InspectorState, NodeDetails, NodeSummary } from '../protocol/protocol'
+import type { SyntheticProjection } from './node-projection'
 import { Endge, SFCRenderInspectionSession } from '@endge/core'
 import { ComponentIndex } from './component-index'
 import { createTitleResolver } from './entity-names'
-import { projectDetails, projectSummary } from './node-projection'
+import { projectDetails, projectSummary, projectSyntheticDetails } from './node-projection'
 import { InspectorOverlay } from './overlay'
 
 const LOCATOR_ATTRIBUTE = 'data-endge-inspect-id'
 const STATE_INTERVAL_MS = 500
 const COMPONENTS_CHANGED_MS = 400
+// Подсветка композиции — объединение её компонентов; число runtime ограничено.
+const MAX_MARK_HOSTS = 200
 
 export interface InspectorCallbacks {
   state: (state: InspectorState) => void
   hover: (node: NodeSummary | null) => void
   selection: (selection: InspectorSelection) => void
   components: (list: ComponentList) => void
+  notice: (message: string) => void
   componentsChanged: () => void
 }
 
-// Цель инспекции — экземпляр компонента; exact=false, если элемент под курсором не размечен.
+// Цель инспекции — узел дерева (компонент, таблица, строка, ячейка…); exact=false, если элемент под курсором не размечен.
 interface Target {
   id: string
   exact: boolean
@@ -40,6 +44,10 @@ export class ElementInspector {
   private _path: EventTarget[] = []
   private _hover: Target | null = null
   private _highlight: string | null = null
+  private _highlightHosts: string[] = []
+  private _mark: { hostIds: string[], title: string | null } | null = null
+  // DOM-узлы по locator: подсветка строки или колонки не ищет каждую ячейку в документе заново.
+  private readonly _elements = new Map<string, Element>()
   private _pinned: (Target & { revision: number, updatedAt: number }) | null = null
   private _frame = 0
   private _stateTimer: ReturnType<typeof setTimeout> | null = null
@@ -111,6 +119,9 @@ export class ElementInspector {
     this._overlay = null
     this._hover = null
     this._highlight = null
+    this._highlightHosts = []
+    this._mark = null
+    this._elements.clear()
     this._pinned = null
     this._path = []
     if (notify) {
@@ -157,16 +168,17 @@ export class ElementInspector {
       this._callbacks.components({ runtimeId, parentId, rootId: null, items: [], omitted: 0, reason: this._hint ?? 'Инспекция недоступна' })
       return
     }
-    this._callbacks.components(this._index.list(runtimeId, parentId, createTitleResolver()))
+    this._callbacks.components(this._index.list(runtimeId, parentId, { titles: createTitleResolver() }))
   }
 
   /**
-   * Выбор компонента из дерева панели.
+   * Выбор узла из дерева панели: подсветка на странице держится, пока узел выбран.
    */
   public pinId(id: string): void {
     if (!this._ensureActive()) {
       return
     }
+    this._mark = null
     if (!this._index.has(id)) {
       this._pinned = null
       this._callbacks.selection({ node: null, reason: 'removed' })
@@ -177,10 +189,60 @@ export class ElementInspector {
   }
 
   /**
-   * Временная подсветка компонента при наведении на строку дерева.
+   * Временная подсветка при наведении на строку дерева: узел или runtime композиции.
+   * Наведение не включает инспекцию: без session подсвечивать нечего.
    */
-  public highlight(id: string | null): void {
+  public highlight(id: string | null, hostIds: string[]): void {
     this._highlight = id && this._index.has(id) ? id : null
+    this._highlightHosts = this._highlight ? [] : hostIds.slice(0, MAX_MARK_HOSTS)
+    this._renderOverlay()
+  }
+
+  /**
+   * Строка из входных props компонента → строка таблицы на странице и в дереве.
+   */
+  public locateValue(componentId: string, path: string[], mode: 'hover' | 'select' | 'leave'): void {
+    if (mode === 'leave') {
+      this.highlight(null, [])
+      return
+    }
+    if (!this._session) {
+      return
+    }
+    const located = this._index.locateRow(componentId, path)
+    if (mode === 'hover') {
+      this.highlight(located.kind === 'row' ? located.id : null, [])
+      return
+    }
+    if (located.kind === 'row') {
+      this._mark = null
+      this._highlight = null
+      this._pin({ id: located.id, exact: true }, true)
+      const first = this._index.rectIds(located.id)[0]
+      const element = first ? this._findElement(first) : null
+      element?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      this._renderOverlay()
+      if (!located.rendered) {
+        this._callbacks.notice('Строка выбрана в дереве, но сейчас не отрисована: она на другой странице таблицы или вне области прокрутки.')
+      }
+      return
+    }
+    this._callbacks.notice('Это значение не соответствует строке таблицы этого компонента.')
+  }
+
+  /**
+   * Выбор композиции или runtime в дереве: подсвечивается объединение их компонентов на странице.
+   */
+  public mark(hostIds: string[], title: string | null): void {
+    if (hostIds.length === 0) {
+      this._mark = null
+      this._renderOverlay()
+      return
+    }
+    if (!this._ensureActive()) {
+      return
+    }
+    this._mark = { hostIds: hostIds.slice(0, MAX_MARK_HOSTS), title }
     this._renderOverlay()
   }
 
@@ -314,7 +376,7 @@ export class ElementInspector {
     if (this._picking) {
       const located = this._locate(this._path)
       if (located?.id !== this._hover?.id || located?.exact !== this._hover?.exact) {
-        this._callbacks.hover(located ? projectSummary(session, located.id, located.exact) : null)
+        this._callbacks.hover(located ? projectSummary(session, located.id, located.exact, this._label(located.id)) : null)
       }
       this._hover = located
     }
@@ -322,7 +384,7 @@ export class ElementInspector {
       this._highlight = null
     }
     if (this._pinned) {
-      const header = session.getNodeHeader(this._pinned.id)
+      const header = this._index.has(this._pinned.id) ? this._header(this._pinned.id) : null
       if (!header) {
         this._pinned = null
         this._callbacks.selection({ node: null, reason: 'removed' })
@@ -330,7 +392,7 @@ export class ElementInspector {
       else if (header.revision !== this._pinned.revision || header.updatedAt !== this._pinned.updatedAt) {
         this._pinned.revision = header.revision
         this._pinned.updatedAt = header.updatedAt
-        this._callbacks.selection({ node: projectDetails(session, this._pinned.id, this._pinned.exact, this._index.trail(this._pinned.id)) })
+        this._callbacks.selection({ node: this._details(this._pinned.id, this._pinned.exact) })
       }
     }
     this._renderOverlay()
@@ -339,22 +401,98 @@ export class ElementInspector {
 
   // reveal: выбор со страницы — панель получает списки по цепочке, чтобы раскрыть дерево до компонента.
   private _pin(target: Target, reveal: boolean): void {
-    const session = this._session!
-    const header = session.getNodeHeader(target.id)
+    const header = this._header(target.id)
     const trail = this._index.trail(target.id)
     this._pinned = { ...target, revision: header?.revision ?? 0, updatedAt: header?.updatedAt ?? 0 }
     const runtimeId = this._index.runtimeOf(target.id)
     if (reveal && runtimeId) {
-      const titles = createTitleResolver()
-      this._callbacks.components(this._index.list(runtimeId, null, titles))
+      const context = { titles: createTitleResolver() }
+      this._callbacks.components(this._index.list(runtimeId, null, context))
       for (const parentId of trail.slice(1, -1)) {
-        this._callbacks.components(this._index.list(runtimeId, parentId, titles))
+        this._callbacks.components(this._index.list(runtimeId, parentId, context))
       }
     }
-    this._callbacks.selection({ node: projectDetails(session, target.id, target.exact, trail) })
+    this._callbacks.selection({ node: this._details(target.id, target.exact) })
   }
 
-  // Элемент под курсором приводится к экземпляру компонента, которому он принадлежит.
+  // Ревизия узла; у строки и ячейки таблицы — ревизия таблицы (её данные и отрисовка).
+  private _header(id: string): { revision: number, updatedAt: number } | null {
+    const session = this._session
+    if (!session) {
+      return null
+    }
+    const synthetic = this._index.describeSynthetic(id)
+    return session.getNodeHeader(synthetic?.tableId ?? id) ?? null
+  }
+
+  private _details(id: string, exact: boolean): NodeDetails | null {
+    const session = this._session
+    if (!session) {
+      return null
+    }
+    const trail = this._index.trail(id)
+    const synthetic = this._projectSynthetic(id)
+    return synthetic
+      ? projectSyntheticDetails(session, synthetic, trail)
+      : projectDetails(session, id, exact, trail, this._label(id))
+  }
+
+  // Строка — данные строки таблицы; ячейка — колонка, значение поля и строка.
+  private _projectSynthetic(id: string): SyntheticProjection | null {
+    const session = this._session
+    const synthetic = this._index.describeSynthetic(id)
+    if (!session || !synthetic) {
+      return null
+    }
+    const updatedAt = session.getNodeHeader(synthetic.tableId)?.updatedAt ?? 0
+    const iteration = synthetic.row ? { key: synthetic.row.key, index: synthetic.row.index } : null
+    if (synthetic.type === 'row') {
+      return {
+        id,
+        anchorId: synthetic.tableId,
+        kind: 'row',
+        label: synthetic.title,
+        props: isRecord(synthetic.row?.data) ? synthetic.row.data : {},
+        locals: {},
+        iteration,
+        updatedAt,
+      }
+    }
+    return {
+      id,
+      anchorId: synthetic.tableId,
+      kind: 'cell',
+      label: synthetic.title,
+      props: { column: synthetic.column?.key, title: synthetic.title, value: synthetic.value },
+      locals: { row: synthetic.row?.data },
+      iteration,
+      updatedAt,
+    }
+  }
+
+  // Подпись узла, если это не компонент: колонка ячейки, тег элемента, «Таблица».
+  private _label(id: string): string | null {
+    const synthetic = this._index.describeSynthetic(id)
+    if (synthetic) {
+      return synthetic.title
+    }
+    const runtimeId = this._index.runtimeOf(id)
+    const kind = this._index.classify(id)
+    if (!runtimeId || !kind || kind === 'component') {
+      return null
+    }
+    if (kind === 'table') {
+      return 'Таблица'
+    }
+    const header = this._session?.getNodeHeader(id)
+    if (kind === 'cell') {
+      const cell = this._session?.getNode(id)?.props
+      return typeof cell?.title === 'string' ? cell.title : header?.tag ?? null
+    }
+    return header?.tag ?? null
+  }
+
+  // Элемент под курсором приводится к ближайшему узлу дерева: ячейке, её содержимому, таблице или компоненту.
   private _locate(path: readonly EventTarget[]): Target | null {
     const session = this._session
     if (!session) {
@@ -368,8 +506,8 @@ export class ElementInspector {
       const id = target.getAttribute(LOCATOR_ATTRIBUTE)
       // Locator другой session (например, явной session Configurator) пропускается.
       if (id && this._index.has(id)) {
-        const component = this._index.nearestComponent(id)
-        return component ? { id: component, exact: first } : null
+        const listed = this._index.nearestListed(id)
+        return listed ? { id: listed, exact: first && listed === id } : null
       }
       first = false
     }
@@ -382,28 +520,55 @@ export class ElementInspector {
     if (!overlay || !session) {
       return
     }
+    const hosts = this._picking && this._hover
+      ? null
+      : this._highlightHosts.length
+        ? { hostIds: this._highlightHosts, title: null, mode: 'hover' as const }
+        : !this._highlight && !this._pinned && this._mark ? { ...this._mark, mode: 'pinned' as const } : null
+    if (hosts) {
+      const ids = hosts.hostIds.flatMap((hostId) => {
+        const root = this._index.rootComponent(hostId)
+        return root ? this._index.rectIds(root) : []
+      })
+      const rect = this._rect(ids)
+      if (rect) {
+        overlay.show(rect, hosts.title ?? hostTitle(hosts.hostIds), hosts.mode, true)
+      }
+      else {
+        overlay.hide()
+      }
+      return
+    }
     const target = this._picking && this._hover
       ? { ...this._hover, mode: 'hover' as const }
       : this._highlight
         ? { id: this._highlight, exact: true, mode: 'hover' as const }
         : this._pinned ? { ...this._pinned, mode: 'pinned' as const } : null
-    const rect = target ? this._componentRect(target.id) : null
+    const rect = target ? this._rect(this._index.rectIds(target.id)) : null
     if (!target || !rect) {
       overlay.hide()
       return
     }
-    const summary = projectSummary(session, target.id, target.exact)
-    overlay.show(rect, summary ? summary.componentTitle ?? summary.component : target.id, target.mode, target.exact)
+    overlay.show(rect, this._overlayLabel(session, target.id), target.mode, target.exact)
   }
 
-  // Область компонента — объединение его элементов первого уровня.
-  private _componentRect(id: string): { left: number, top: number, width: number, height: number, bottom: number } | null {
+  // Подпись рамки: компонент и, для узлов внутри него, подпись узла.
+  private _overlayLabel(session: SFCRenderInspectionSession, id: string): string {
+    const anchor = this._index.describeSynthetic(id)?.tableId ?? id
+    const summary = projectSummary(session, anchor, true)
+    const component = summary ? summary.componentTitle ?? summary.component : id
+    const label = this._label(id)
+    return label ? `${component} › ${label}` : component
+  }
+
+  // Область узла — объединение его DOM-элементов.
+  private _rect(ids: string[]): { left: number, top: number, width: number, height: number, bottom: number } | null {
     let left = Infinity
     let top = Infinity
     let right = -Infinity
     let bottom = -Infinity
-    for (const elementId of this._index.firstElements(id)) {
-      const rect = findElement(elementId)?.getBoundingClientRect()
+    for (const elementId of ids) {
+      const rect = this._findElement(elementId)?.getBoundingClientRect()
       if (!rect || (rect.width === 0 && rect.height === 0)) {
         continue
       }
@@ -413,6 +578,21 @@ export class ElementInspector {
       bottom = Math.max(bottom, rect.bottom)
     }
     return Number.isFinite(left) ? { left, top, width: right - left, height: bottom - top, bottom } : null
+  }
+
+  private _findElement(id: string): Element | null {
+    const cached = this._elements.get(id)
+    if (cached?.isConnected && cached.getAttribute(LOCATOR_ATTRIBUTE) === id) {
+      return cached
+    }
+    const element = findElement(id)
+    if (element) {
+      this._elements.set(id, element)
+    }
+    else {
+      this._elements.delete(id)
+    }
+    return element
   }
 
   private _scheduleState(): void {
@@ -454,6 +634,7 @@ export class ElementInspector {
       unregisterNode: (id) => {
         session.unregisterNode(id)
         this._index.unregister(id)
+        this._elements.delete(id)
       },
       getNode: id => session.getNode(id),
       getTree: runtimeId => session.getTree(runtimeId),
@@ -479,6 +660,28 @@ function readAttachment(): SFCRenderInspectionAttachment | null {
 
 function findElement(id: string): Element | null {
   return document.querySelector(`[${LOCATOR_ATTRIBUTE}="${CSS.escape(id)}"]`)
+}
+
+function hostTitle(hostIds: string[]): string {
+  const host = safeHost(hostIds[0])
+  const title = host ? String(host.title || host.entityIdentity) : 'Композиция'
+  return hostIds.length > 1 ? `${title} · ${hostIds.length} runtime` : title
+}
+
+function safeHost(hostId: string | undefined): { title?: unknown, entityIdentity: unknown } | null {
+  if (!hostId) {
+    return null
+  }
+  try {
+    return Endge.runtime.getRuntimeHosts().find(host => host.id === hostId) ?? null
+  }
+  catch {
+    return null
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function swallowEvent(event: Event): void {
