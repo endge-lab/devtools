@@ -40,6 +40,8 @@ interface Entry {
   // Литеральные key/title определения колонки.
   columnKey: string | null
   columnTitle: string | null
+  // Исходные значения узла (session в ленивом режиме хранит их же): панель раскрывает их на любой глубине.
+  input: SFCRenderInspectionNodeInput
 }
 
 export type LocatedRow
@@ -242,6 +244,13 @@ export class ComponentIndex {
       current = current.parentId ? this._entries.get(current.parentId) : undefined
     }
     return trail
+  }
+
+  /**
+   * Исходные значения зарегистрированного узла без проекции и обрезки.
+   */
+  public rawInput(id: string): SFCRenderInspectionNodeInput | null {
+    return this._entries.get(id)?.input ?? null
   }
 
   public runtimeOf(id: string): string | null {
@@ -740,6 +749,7 @@ function createEntry(id: string, input: SFCRenderInspectionNodeInput): Entry {
     componentProps: input.kind === 'component' ? input.componentProps : null,
     columnKey: definition && input.tag === 'Column' ? readText(input.props.key) : null,
     columnTitle: definition && input.tag === 'Column' ? readText(input.props.title ?? input.props.name) : null,
+    input,
   }
 }
 

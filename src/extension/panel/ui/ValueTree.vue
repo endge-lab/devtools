@@ -31,8 +31,10 @@ const props = withDefaults(defineProps<{
 const expanded = ref(false)
 const loaded = ref<EncodedValue | null>(null)
 const loading = ref(false)
+// Ветвь не пришла: узел ушёл со страницы или клиент в приложении старше и не умеет догружать.
+const failed = ref(false)
 
-const effective = computed<EncodedValue>(() => props.value.t === 'lazy' ? loaded.value ?? props.value : props.value)
+const effective = computed<EncodedValue>(() => props.value.t === 'lazy' || props.value.t === 'array' ? loaded.value ?? props.value : props.value)
 
 const locatable = computed(() => Boolean(props.locator) && props.item && (effective.value.t === 'object' || (props.value.t === 'lazy' && props.value.kind !== 'array')))
 const childItems = computed(() => effective.value.t === 'array')
@@ -68,11 +70,12 @@ async function load(offset = 0): Promise<void> {
   loading.value = true
   try {
     const next = await props.loader(props.path, offset)
+    failed.value = !next
     if (!next) {
       return
     }
-    // Следующая страница массива дописывается к уже показанной.
-    const current = loaded.value
+    // Следующая страница массива дописывается к уже показанной (загруженной или пришедшей сразу).
+    const current = loaded.value ?? (props.value.t === 'array' ? props.value : null)
     if (offset > 0 && current?.t === 'array' && next.t === 'array') {
       loaded.value = { t: 'array', items: [...current.items, ...next.items], ...(next.omitted ? { omitted: next.omitted } : {}), ...(current.offset ? { offset: current.offset } : {}) }
     }
@@ -96,14 +99,18 @@ function toggle(): void {
 }
 
 async function loadMore(): Promise<void> {
-  if (props.value.t !== 'lazy') {
-    return
-  }
   const value = effective.value
   if (value.t === 'array') {
     await load((value.offset ?? 0) + value.items.length)
   }
 }
+
+// Пришло новое значение (другой узел или обновление): дозагруженные страницы массива сбрасываются.
+watch(() => props.value, () => {
+  if (props.value.t !== 'lazy') {
+    loaded.value = null
+  }
+})
 
 watch(() => props.revision, () => {
   if (props.value.t === 'lazy' && expanded.value) {
@@ -178,6 +185,9 @@ const valueTitle = computed(() => {
         </button>
       </div>
       <template v-if="expandable && expanded">
+        <div v-if="failed && !loading && !children.length" v-tip="'Узел ушёл со страницы, или @endge/devtools в приложении старше расширения и не догружает вложенные значения'" class="more" :style="{ paddingLeft: `${(depth + 1) * 12 + 14}px` }">
+          не удалось загрузить
+        </div>
         <div v-if="loading && !children.length" class="more" :style="{ paddingLeft: `${(depth + 1) * 12 + 14}px` }">
           загрузка…
         </div>

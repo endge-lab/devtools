@@ -219,6 +219,19 @@ export interface HostDetails {
   error?: string
 }
 
+// Секции узла, значения которых панель догружает по пути.
+export type NodeValueSection = 'componentProps' | 'props' | 'locals' | 'bindings'
+
+export const NODE_VALUE_SECTIONS: readonly NodeValueSection[] = ['componentProps', 'props', 'locals', 'bindings']
+
+export interface NodeValue {
+  requestId: number
+  nodeId: string
+  path: string[]
+  value: EncodedValue | null
+  error?: string
+}
+
 export interface HostValue {
   requestId: number
   hostId: string
@@ -264,6 +277,8 @@ export interface ClientMessages {
   'components:changed': Record<string, never>
   'host:details': HostDetails
   'host:value': HostValue
+  // Ветвь значения узла по пути: ответ на `node:value`.
+  'node:value': NodeValue
   'editor:hello': EditorHello
 }
 
@@ -289,6 +304,8 @@ export interface ExtensionCommands {
   'components:list': { runtimeId: string, parentId: string | null }
   'host:select': { hostId: string | null }
   'host:value': { requestId: number, hostId: string, revision: number, path: string[], offset: number }
+  // Ветвь props, локальных значений или привязок выбранного узла; path начинается с секции.
+  'node:value': { requestId: number, nodeId: string, path: string[], offset: number }
 }
 
 // Команда Configurator открыть документ.
@@ -399,6 +416,11 @@ export function readExtensionCommand(value: unknown): ExtensionEnvelope | null {
       return isRecord(payload) && isCount(payload.requestId) && isId(payload.hostId) && isCount(payload.revision) && isPath(payload.path) && isCount(payload.offset)
         ? header.envelope as ExtensionEnvelope
         : null
+    case 'node:value':
+      return isRecord(payload) && isCount(payload.requestId) && isId(payload.nodeId) && isPath(payload.path) && isCount(payload.offset)
+        && NODE_VALUE_SECTIONS.includes(payload.path[0] as NodeValueSection)
+        ? header.envelope as ExtensionEnvelope
+        : null
     default:
       return null
   }
@@ -446,6 +468,10 @@ export function readClientMessage(value: unknown): EnvelopeReadResult<ClientEnve
           && (payload.error === undefined || isText(payload.error))
       case 'host:value':
         return isRecord(payload) && isCount(payload.requestId) && isId(payload.hostId) && isCount(payload.revision) && isPath(payload.path)
+          && (payload.value === null || isEncodedValue(payload.value))
+          && (payload.error === undefined || isText(payload.error))
+      case 'node:value':
+        return isRecord(payload) && isCount(payload.requestId) && isId(payload.nodeId) && isPath(payload.path)
           && (payload.value === null || isEncodedValue(payload.value))
           && (payload.error === undefined || isText(payload.error))
       case 'domain:error':

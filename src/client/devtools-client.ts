@@ -39,6 +39,7 @@ export class DevtoolsClient {
       selection: selection => this._post('inspector:selection', selection),
       components: list => this._post('components:list', list),
       notice: message => this._post('inspector:notice', { message }),
+      nodeValue: value => this._post('node:value', value),
       componentsChanged: () => this._post('components:changed', {}),
     })
     this._hostDetails = new HostDetailsWatcher({
@@ -127,6 +128,9 @@ export class DevtoolsClient {
       case 'host:select':
         this._connect()
         this._hostDetails.select(this._readState() === 'ready' ? command.payload.hostId : null)
+        return
+      case 'node:value':
+        this._inspector.nodeValue(command.payload)
         return
       case 'host:value':
         this._hostDetails.value(command.payload)
