@@ -1,7 +1,7 @@
 {
   "name": "@endge/devtools",
   "type": "module",
-  "version": "0.4.0-dev.17",
+  "version": "0.4.0-dev.18",
   "packageManager": "pnpm@10.14.0",
   "description": "Browser DevTools for inspecting live Endge runtimes and SFC component props.",
   "license": "Apache-2.0",
@@ -35,7 +35,7 @@
     "lint-fix": "eslint . --fix --cache"
   },
   "peerDependencies": {
-    "@endge/core": "^2.8.0-dev.87 || ^2.9.0-dev.88",
+    "@endge/core": "^2.8.0-dev.87 || ^2.9.0-dev.88 || ^2.10.0-dev.89",
     "vite": ">=6.0.0"
   },
   "peerDependenciesMeta": {
@@ -45,7 +45,7 @@
   },
   "devDependencies": {
     "@antfu/eslint-config": "9.3.0",
-    "@endge/core": "2.9.0-dev.88",
+    "@endge/core": "2.10.0-dev.89",
     "@lucide/vue": "^1.27.0",
     "@types/node": "24.19.2",
     "@vitejs/plugin-vue": "^6.0.9",
