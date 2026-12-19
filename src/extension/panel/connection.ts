@@ -11,6 +11,7 @@ import type {
   InspectorState,
   NodeDetails,
   NodeSummary,
+  NodeValue,
 } from '../../protocol/protocol'
 import type { BackgroundToPanel, PanelToBackground } from '../messages'
 import { reactive } from 'vue'
@@ -69,6 +70,7 @@ export const panelState = reactive({
 let port: chrome.runtime.Port | null = null
 // Ожидающие ответы на запросы ветвей данных runtime.
 const pendingValues = new Map<number, (value: HostValue | null) => void>()
+const pendingNodeValues = new Map<number, (value: NodeValue | null) => void>()
 let nextRequestId = 1
 let navigationListener = false
 const tabId = chrome.devtools.inspectedWindow.tabId
@@ -263,6 +265,12 @@ function handle(message: BackgroundToPanel): void {
       const pending = pendingValues.get(envelope.payload.requestId)
       pendingValues.delete(envelope.payload.requestId)
       pending?.(envelope.payload)
+      return
+    }
+    case 'node:value': {
+      const pending = pendingNodeValues.get(envelope.payload.requestId)
+      pendingNodeValues.delete(envelope.payload.requestId)
+      pending?.(envelope.payload)
     }
   }
 }
@@ -318,6 +326,22 @@ export const PROTOCOL_MIN = DEVTOOLS_PROTOCOL_MIN
 
 export function componentsKey(runtimeId: string, parentId: string | null): string {
   return `${runtimeId}|${parentId ?? ''}`
+}
+
+/**
+ * Ветвь значения выбранного узла: path начинается с секции (`componentProps`, `props`, `locals`, `bindings`).
+ */
+export function requestNodeValue(frame: FrameState, nodeId: string, path: string[], offset = 0): Promise<NodeValue | null> {
+  const requestId = nextRequestId++
+  return new Promise((resolve) => {
+    pendingNodeValues.set(requestId, resolve)
+    sendCommand(frame, 'node:value', { requestId, nodeId, path, offset })
+    setTimeout(() => {
+      if (pendingNodeValues.delete(requestId)) {
+        resolve(null)
+      }
+    }, 5_000)
+  })
 }
 
 /**

@@ -1,7 +1,8 @@
 import type { SFCRenderInspectionAttachment, SFCRenderInspectionSessionLike } from '@endge/core'
-import type { ComponentList, InspectorSelection, InspectorState, NodeDetails, NodeSummary } from '../protocol/protocol'
+import type { ComponentList, InspectorSelection, InspectorState, NodeDetails, NodeSummary, NodeValue, NodeValueSection } from '../protocol/protocol'
 import type { SyntheticProjection } from './node-projection'
 import { Endge, SFCRenderInspectionSession } from '@endge/core'
+import { encodeLazy, encodeShallow } from '../protocol/value'
 import { ComponentIndex } from './component-index'
 import { createTitleResolver } from './entity-names'
 import { projectDetails, projectSummary, projectSyntheticDetails } from './node-projection'
@@ -12,6 +13,8 @@ const STATE_INTERVAL_MS = 500
 const COMPONENTS_CHANGED_MS = 400
 // Подсветка композиции — объединение её компонентов; число runtime ограничено.
 const MAX_MARK_HOSTS = 200
+// Уровней значения в ответе на раскрытие ветви.
+const NODE_VALUE_LEVELS = 2
 
 export interface InspectorCallbacks {
   state: (state: InspectorState) => void
@@ -19,6 +22,7 @@ export interface InspectorCallbacks {
   selection: (selection: InspectorSelection) => void
   components: (list: ComponentList) => void
   notice: (message: string) => void
+  nodeValue: (value: NodeValue) => void
   componentsChanged: () => void
 }
 
@@ -231,6 +235,46 @@ export class ElementInspector {
   }
 
   /**
+   * Ветвь значения выбранного узла по пути `[секция, ...ключи]`: панель раскрывает значения
+   * на любой глубине, получая за раз несколько уровней.
+   */
+  public nodeValue(request: { requestId: number, nodeId: string, path: string[], offset: number }): void {
+    const reply = (value: NodeValue['value'], error?: string): void => {
+      this._callbacks.nodeValue({ requestId: request.requestId, nodeId: request.nodeId, path: request.path, value, ...(error ? { error } : {}) })
+    }
+    const root = this._valueRoot(request.nodeId, request.path[0] as NodeValueSection)
+    if (root === undefined) {
+      reply(null, 'Узел больше не отрисован')
+      return
+    }
+    let current: unknown = root
+    for (const segment of request.path.slice(1)) {
+      if (current === null || typeof current !== 'object') {
+        reply(null, 'Путь больше не существует')
+        return
+      }
+      current = (current as Record<string, unknown>)[segment]
+    }
+    reply(request.offset > 0 ? encodeShallow(current, request.offset) : encodeLazy(current, NODE_VALUE_LEVELS))
+  }
+
+  // Исходное значение секции узла; undefined — узла нет.
+  private _valueRoot(id: string, section: NodeValueSection): unknown {
+    const synthetic = this._projectSynthetic(id)
+    if (synthetic) {
+      return section === 'props' ? synthetic.props : section === 'locals' ? synthetic.locals : {}
+    }
+    const input = this._index.rawInput(id)
+    if (!input) {
+      return undefined
+    }
+    if (section === 'bindings') {
+      return Object.fromEntries(Object.entries(input.bindings).map(([key, binding]) => [key, binding.value]))
+    }
+    return input[section]
+  }
+
+  /**
    * Выбор композиции или runtime в дереве: подсвечивается объединение их компонентов на странице.
    */
   public mark(hostIds: string[], title: string | null): void {
@@ -434,7 +478,7 @@ export class ElementInspector {
     const synthetic = this._projectSynthetic(id)
     return synthetic
       ? projectSyntheticDetails(session, synthetic, trail)
-      : projectDetails(session, id, exact, trail, this._label(id))
+      : projectDetails(session, id, exact, trail, this._label(id), this._index.rawInput(id))
   }
 
   // Строка — данные строки таблицы; ячейка — колонка, значение поля и строка.

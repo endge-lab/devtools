@@ -22,7 +22,7 @@ const STRING_TRUNCATION_SUFFIX = '…[truncated]'
  * Кодирует уже ограниченную проекцию Core (`$truncated`-маркеры) в переносимое значение.
  * Дополнительные лимиты защищают канал, если проекция окажется больше ожидаемой.
  */
-export function encodeValue(value: unknown, depth = 0, seen = new WeakSet<object>()): EncodedValue {
+export function encodeValue(value: unknown, depth = 0, seen = new WeakSet<object>(), lazyAt = Infinity): EncodedValue {
   if (value === undefined) {
     return { t: 'undefined' }
   }
@@ -50,6 +50,10 @@ export function encodeValue(value: unknown, depth = 0, seen = new WeakSet<object
   if (seen.has(value)) {
     return { t: 'truncated', reason: 'circular' }
   }
+  // Глубже первых уровней — ленивая заглушка: панель догрузит ветвь по пути, глубина не ограничена.
+  if (depth >= lazyAt && !isTruncationMarker(value) && !(value instanceof Date)) {
+    return stub(value)
+  }
   if (depth >= MAX_DEPTH) {
     return { t: 'truncated', reason: 'depth' }
   }
@@ -59,12 +63,12 @@ export function encodeValue(value: unknown, depth = 0, seen = new WeakSet<object
   seen.add(value)
   try {
     if (Array.isArray(value)) {
-      return encodeArray(value, depth, seen)
+      return encodeArray(value, depth, seen, lazyAt)
     }
     if (value instanceof Date) {
       return { t: 'other', v: Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString() }
     }
-    return encodeObject(value as Record<string, unknown>, depth, seen)
+    return encodeObject(value as Record<string, unknown>, depth, seen, lazyAt)
   }
   catch {
     return { t: 'other', v: '[Unreadable]' }
@@ -82,6 +86,21 @@ export function encodeRecord(value: Record<string, unknown> | null | undefined):
     return { t: 'object', entries: [] }
   }
   return encodeValue(value)
+}
+
+/**
+ * Первые `levels` уровней значения целиком, глубже — ленивые заглушки (`t: 'lazy'`).
+ * Для значений, которые пользователь раскрывает вручную на любой глубине.
+ */
+export function encodeLazy(value: unknown, levels: number): EncodedValue {
+  return encodeValue(value, 0, new WeakSet<object>(), levels)
+}
+
+/**
+ * Запись props с ленивыми ветвями глубже `levels`.
+ */
+export function encodeLazyRecord(value: Record<string, unknown> | null | undefined, levels: number): EncodedValue {
+  return value ? encodeLazy(value, levels) : { t: 'object', entries: [] }
 }
 
 /**
@@ -168,7 +187,7 @@ function encodeString(value: string): EncodedValue {
     : { t: 'string', v: value }
 }
 
-function encodeArray(value: unknown[], depth: number, seen: WeakSet<object>): EncodedValue {
+function encodeArray(value: unknown[], depth: number, seen: WeakSet<object>, lazyAt: number): EncodedValue {
   let omitted = 0
   let source = value
   const tail = value.at(-1)
@@ -180,14 +199,14 @@ function encodeArray(value: unknown[], depth: number, seen: WeakSet<object>): En
     omitted += source.length - MAX_ITEMS
     source = source.slice(0, MAX_ITEMS)
   }
-  const result: EncodedValue = { t: 'array', items: source.map(item => encodeValue(item, depth + 1, seen)) }
+  const result: EncodedValue = { t: 'array', items: source.map(item => encodeValue(item, depth + 1, seen, lazyAt)) }
   if (omitted > 0) {
     result.omitted = omitted
   }
   return result
 }
 
-function encodeObject(value: Record<string, unknown>, depth: number, seen: WeakSet<object>): EncodedValue {
+function encodeObject(value: Record<string, unknown>, depth: number, seen: WeakSet<object>, lazyAt: number): EncodedValue {
   let omitted = 0
   const entries: Array<[string, EncodedValue]> = []
   for (const [key, item] of Object.entries(value)) {
@@ -199,7 +218,7 @@ function encodeObject(value: Record<string, unknown>, depth: number, seen: WeakS
       omitted += 1
       continue
     }
-    entries.push([key, encodeValue(item, depth + 1, seen)])
+    entries.push([key, encodeValue(item, depth + 1, seen, lazyAt)])
   }
   const result: EncodedValue = { t: 'object', entries }
   if (omitted > 0) {

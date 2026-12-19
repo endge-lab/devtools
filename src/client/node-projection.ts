@@ -1,12 +1,14 @@
-import type { SFCRenderInspectionSession } from '@endge/core'
+import type { SFCRenderInspectionNodeInput, SFCRenderInspectionSession } from '@endge/core'
 import type { NodeDetails, NodePathItem, NodeSummary } from '../protocol/protocol'
 import type { TitleResolver } from './entity-names'
 import { Endge } from '@endge/core'
-import { encodeRecord, encodeValue } from '../protocol/value'
+import { encodeLazy, encodeLazyRecord, encodeValue } from '../protocol/value'
 import { findComponentDocument } from './domain-projection'
 import { createTitleResolver } from './entity-names'
 
 const MAX_PATH = 64
+// Сколько уровней значений узла отправляется сразу; глубже — по запросу панели.
+const DETAIL_LEVELS = 4
 
 /**
  * Лёгкая сводка узла для наведения: без проекции props.
@@ -56,8 +58,8 @@ export function projectSyntheticDetails(session: SFCRenderInspectionSession, syn
     kind: synthetic.kind,
     tag: synthetic.kind === 'row' ? 'Row' : 'Cell',
     path: [...base.path, { id: synthetic.anchorId, kind: base.kind, tag: base.tag, componentIdentity: base.component, componentTitle: base.componentTitle }],
-    props: encodeRecord(synthetic.props),
-    locals: encodeRecord(synthetic.locals),
+    props: encodeLazyRecord(synthetic.props, DETAIL_LEVELS),
+    locals: encodeLazyRecord(synthetic.locals, DETAIL_LEVELS),
     bindings: [],
     iteration: synthetic.iteration ? { key: encodeValue(synthetic.iteration.key), index: encodeValue(synthetic.iteration.index) } : null,
     updatedAt: synthetic.updatedAt,
@@ -65,10 +67,20 @@ export function projectSyntheticDetails(session: SFCRenderInspectionSession, syn
 }
 
 /**
- * Полная проекция только выбранного узла. Значения уже ограничены session Core, здесь лишь кодируются.
+ * Полная проекция только выбранного узла. Значения берутся из исходных данных узла (`raw`):
+ * первые уровни целиком, глубже — ленивые ветви, которые панель догружает по `node:value`.
+ * Без `raw` используется проекция session Core.
  */
-export function projectDetails(session: SFCRenderInspectionSession, id: string, exact: boolean, trail: string[] = [id], label: string | null = null): NodeDetails | null {
-  const node = session.getNode(id)
+export function projectDetails(
+  session: SFCRenderInspectionSession,
+  id: string,
+  exact: boolean,
+  trail: string[] = [id],
+  label: string | null = null,
+  raw: SFCRenderInspectionNodeInput | null = null,
+): NodeDetails | null {
+  const header = session.getNodeHeader(id)
+  const node = header && raw ? { ...header, ...raw } : session.getNode(id)
   if (!node) {
     return null
   }
@@ -94,15 +106,15 @@ export function projectDetails(session: SFCRenderInspectionSession, id: string, 
     scope: node.scope,
     sourceRange: node.sourceRange ? { start: node.sourceRange.start, end: node.sourceRange.end } : null,
     path: projectPath(session, node.parentId, titles),
-    componentProps: encodeRecord(node.componentProps),
-    props: encodeRecord(node.props),
-    locals: encodeRecord(node.locals),
+    componentProps: encodeLazyRecord(node.componentProps, DETAIL_LEVELS),
+    props: encodeLazyRecord(node.props, DETAIL_LEVELS),
+    locals: encodeLazyRecord(node.locals, DETAIL_LEVELS),
     bindings: Object.entries(node.bindings).map(([key, binding]) => ({
       key,
       kind: binding.kind,
       source: binding.source ?? null,
       reads: [...binding.reads],
-      value: encodeValue(binding.value),
+      value: encodeLazy(binding.value, DETAIL_LEVELS - 1),
     })),
     iteration: hasIteration ? { key: encodeValue(meta.iterationKey), index: encodeValue(meta.iterationIndex) } : null,
     document: safe(() => findComponentDocument(component, titles)),

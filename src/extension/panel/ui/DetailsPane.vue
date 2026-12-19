@@ -6,7 +6,7 @@ import type { TreeNode } from '../tree-model'
 import type { ValueLoader, ValueLocator } from './ValueTree.vue'
 import { ArrowDownToLine, ArrowUpFromLine, ExternalLink, Info, MousePointerClick, Repeat } from '@lucide/vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { openEditor, panelState, requestHostValue, sendCommand } from '../connection'
+import { openEditor, panelState, requestHostValue, requestNodeValue, sendCommand } from '../connection'
 import { editorLink } from '../editor-link'
 import { vTip } from '../tooltip'
 import { isComponentRuntime } from '../tree-model'
@@ -68,7 +68,8 @@ const locator = computed<ValueLocator | null>(() => {
   if (!componentId) {
     return null
   }
-  return (path, mode) => sendCommand(props.frame, 'inspector:locate-value', { componentId, path, mode })
+  // Путь в дереве значений начинается с секции `componentProps`.
+  return (path, mode) => sendCommand(props.frame, 'inspector:locate-value', { componentId, path: path.slice(1), mode })
 })
 
 // Пояснение клиента показывается несколько секунд.
@@ -125,26 +126,31 @@ const instanceSections = computed(() => {
   }
   switch (kind) {
     case 'row':
-      return [{ id: 'row', title: 'Данные строки', hint: 'Объект строки, переданный таблице', value: node.props, open: true }]
-    case 'column':
-      return [
-        { id: 'column', title: 'Колонка', hint: 'Ключ и заголовок колонки', value: node.props, open: true },
-        { id: 'values', title: 'Значения в отрисованных строках', hint: 'Ключ строки → значение ячейки этой колонки', value: node.locals, open: true },
-      ]
-    case 'columns':
-      return [{ id: 'columns', title: 'Колонки', hint: 'Ключ колонки → заголовок', value: node.props, open: true }]
+      return [{ id: 'row', source: 'props', title: 'Данные строки', hint: 'Объект строки, переданный таблице', value: node.props, open: true }]
     case 'cell':
       return [
-        { id: 'cell', title: 'Ячейка', hint: 'Колонка, заголовок и значение поля строки', value: node.props, open: true },
-        { id: 'locals', title: 'Контекст ячейки', hint: 'Локальные значения шаблона: $row, $column, $cell, row, value…', value: node.locals, open: false },
+        { id: 'cell', source: 'props', title: 'Ячейка', hint: 'Колонка, заголовок и значение поля строки', value: node.props, open: true },
+        { id: 'locals', source: 'locals', title: 'Контекст ячейки', hint: 'Строка и локальные значения шаблона ячейки', value: node.locals, open: false },
       ]
     case 'table':
-      return [{ id: 'props', title: 'Свойства таблицы', hint: 'Вычисленные атрибуты Table', value: node.props, open: true }]
+      return [{ id: 'props', source: 'props', title: 'Свойства таблицы', hint: 'Вычисленные атрибуты Table', value: node.props, open: true }]
     default:
       return [
-        { id: 'props', title: 'Свойства', hint: 'Вычисленные атрибуты элемента', value: node.props, open: true },
-        { id: 'locals', title: 'Локальные значения', hint: 'Переменные шаблона в точке отрисовки', value: node.locals, open: false },
+        { id: 'props', source: 'props', title: 'Свойства', hint: 'Вычисленные атрибуты элемента', value: node.props, open: true },
+        { id: 'locals', source: 'locals', title: 'Локальные значения', hint: 'Переменные шаблона в точке отрисовки', value: node.locals, open: false },
       ]
+  }
+})
+
+// Глубокие ветви значений узла догружаются по пути при раскрытии, на любой глубине.
+const nodeLoader = computed<ValueLoader | null>(() => {
+  const nodeId = inspected.value?.id
+  if (!nodeId) {
+    return null
+  }
+  return async (path: string[], offset: number): Promise<EncodedValue | null> => {
+    const reply = await requestNodeValue(props.frame, nodeId, path, offset)
+    return reply?.value ?? null
   }
 })
 const link = computed(() => editorLink(props.frame, documentRef.value))
@@ -210,7 +216,7 @@ function selectDomain(key: string): void {
       </div>
       <div class="sections">
         <Section v-if="isComponent" id="details:props" title="Входные props">
-          <ValueTree v-if="inspected" :value="inspected.componentProps" root :locator="locator" />
+          <ValueTree v-if="inspected" :value="inspected.componentProps" root :path="['componentProps']" :loader="nodeLoader" :revision="inspected.updatedAt" :locator="locator" />
           <div v-else class="muted">
             {{ emptyReason ?? 'Раскройте компонент на странице, чтобы увидеть props.' }}
           </div>
@@ -223,7 +229,7 @@ function selectDomain(key: string): void {
             <template #actions>
               <span v-tip="section.hint" class="section-hint"><Info :size="12" /></span>
             </template>
-            <ValueTree :value="section.value" root />
+            <ValueTree :value="section.value" root :path="[section.source]" :loader="nodeLoader" :revision="inspected?.updatedAt ?? 0" />
           </Section>
           <Section v-if="inspected && inspected.bindings.length" :id="`details:${itemKind}:bindings`" title="Привязки" :count="inspected.bindings.length">
             <template #actions>
@@ -234,7 +240,7 @@ function selectDomain(key: string): void {
                 <b>{{ binding.key }}</b>
                 <code v-if="binding.source" v-tip="binding.reads.length ? `Читает: ${binding.reads.join(', ')}` : binding.source" class="binding-source">{{ binding.source }}</code>
               </div>
-              <ValueTree :value="binding.value" root />
+              <ValueTree :value="binding.value" root :path="['bindings', binding.key]" :loader="nodeLoader" :revision="inspected.updatedAt" />
             </div>
           </Section>
         </template>

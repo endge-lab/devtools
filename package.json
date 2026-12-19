@@ -1,7 +1,7 @@
 {
   "name": "@endge/devtools",
   "type": "module",
-  "version": "0.3.1-dev.16",
+  "version": "0.4.0-dev.17",
   "packageManager": "pnpm@10.14.0",
   "description": "Browser DevTools for inspecting live Endge runtimes and SFC component props.",
   "license": "Apache-2.0",
@@ -29,7 +29,7 @@
     "build": "pnpm typecheck && pnpm build:lib && pnpm build:extension",
     "build:lib": "vite build && tsc -p tsconfig.lib.json --noEmit false --composite false --incremental false --declaration --emitDeclarationOnly --outDir dist/lib/types",
     "build:extension": "node scripts/build-extension.mjs",
-    "pack:extension": "rimraf artifacts/endge-devtools-chrome.zip && mkdir -p artifacts && cd dist/extension && zip -X -r ../../artifacts/endge-devtools-chrome.zip .",
+    "pack:extension": "node scripts/pack-extension.mjs",
     "typecheck": "vue-tsc --build",
     "lint-check": "eslint . --cache",
     "lint-fix": "eslint . --fix --cache"

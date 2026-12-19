@@ -69,10 +69,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          archive="artifacts/endge-devtools-chrome-$(node -p 'require("./package.json").version').zip"
+          test -f "$archive" || { echo "Tracked archive $archive is missing; run pnpm pack:extension" >&2; exit 1; }
           mkdir -p "${RUNNER_TEMP}/tracked-extension"
-          unzip -q artifacts/endge-devtools-chrome.zip -d "${RUNNER_TEMP}/tracked-extension"
+          unzip -q "$archive" -d "${RUNNER_TEMP}/tracked-extension"
           diff -qr "${RUNNER_TEMP}/tracked-extension" dist/extension
-          cp artifacts/endge-devtools-chrome.zip "endge-devtools-chrome-${GITHUB_REF_NAME}.zip"
+          cp "$archive" "endge-devtools-chrome-${GITHUB_REF_NAME}.zip"
       - uses: actions/upload-artifact@v6
         with:
           name: chrome-extension

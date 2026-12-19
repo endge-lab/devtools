@@ -73,7 +73,7 @@ The Configurator opens the document only if its backend and workspace match, the
 
 ## Extension
 
-Download the Chrome ZIP for your npm version from [GitHub Releases](https://github.com/endge-lab/devtools/releases) or use [the archive in this checkout](artifacts/endge-devtools-chrome.zip). Extract it before loading it in Chrome. To rebuild both the extension and the tracked archive:
+Download the Chrome ZIP for your npm version from [GitHub Releases](https://github.com/endge-lab/devtools/releases) or use the archive in this checkout: `artifacts/endge-devtools-chrome-<version>.zip`, where `<version>` is the `package.json` version. Extract it before loading it in Chrome. To rebuild both the extension and the tracked archive:
 
 ```sh
 pnpm install --frozen-lockfile
