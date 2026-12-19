@@ -332,7 +332,7 @@ button.primary:disabled { opacity: .5; }
 <style scoped>
 .app { display: flex; flex-direction: column; height: 100vh; }
 .header { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px; border-bottom: 1px solid var(--border); }
-.site-access-button { margin-top: 6px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.site-access-button { margin-top: 6px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: inherit; cursor: pointer; overflow-wrap: anywhere; }
 .site-access-button:disabled { opacity: .6; cursor: default; }
 .logo { flex: none; margin-right: 4px; }
 .hover-info { display: inline-flex; align-items: center; gap: 5px; margin-left: 4px; overflow: hidden; white-space: nowrap; }
