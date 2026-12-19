@@ -28,15 +28,32 @@ declare namespace chrome {
   namespace windows {
     function update(windowId: number, properties: { focused?: boolean }): Promise<unknown>
   }
+  namespace permissions {
+    function request(permissions: { origins: string[] }): Promise<boolean>
+  }
+  namespace scripting {
+    function getRegisteredContentScripts(filter: { ids: string[] }): Promise<{ id: string }[]>
+    function registerContentScripts(scripts: {
+      id: string
+      matches: string[]
+      js: string[]
+      allFrames: boolean
+      runAt: 'document_start'
+    }[]): Promise<void>
+  }
   namespace devtools {
     namespace panels {
       function create(title: string, iconPath: string, pagePath: string, callback?: (panel: unknown) => void): void
     }
     namespace inspectedWindow {
       const tabId: number
+      function eval(expression: string, callback: (result: unknown, exception?: unknown) => void): void
     }
     namespace network {
-      const onNavigated: { addListener: (callback: (url: string) => void) => void }
+      const onNavigated: {
+        addListener: (callback: (url: string) => void) => void
+        removeListener: (callback: (url: string) => void) => void
+      }
     }
   }
 }

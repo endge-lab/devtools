@@ -6,6 +6,7 @@ import { componentsKey, frameLabel, panelState, PROTOCOL_MIN, PROTOCOL_VERSION, 
 import { vTip } from '../tooltip'
 import { isComponentRuntime } from '../tree-model'
 import { uiState } from '../ui-state'
+import { useSiteAccess } from '../use-site-access'
 import { setOpen, useTree } from '../use-tree'
 import DetailsPane from './DetailsPane.vue'
 import EmptyState from './EmptyState.vue'
@@ -21,6 +22,7 @@ onBeforeUnmount(() => clearInterval(timer))
 
 const manifest = chrome.runtime.getManifest()
 const EXTENSION_VERSION = manifest.version_name ?? manifest.version
+const { hostname, requesting, feedback, allowSite } = useSiteAccess()
 
 const frame = computed(() => selectedFrame())
 const liveFrames = computed(() => panelState.frames.filter(item => !item.disconnected))
@@ -51,7 +53,7 @@ const status = computed<Status>(() => {
     }
     return now.value - panelState.connectedAt < 3_000
       ? { tone: 'wait', icon: LoaderCircle, title: 'Поиск Endge на странице…', detail: null }
-      : { tone: 'err', icon: Unplug, title: 'Endge DevTools не подключён', detail: 'Обновите страницу. Приложению нужен endgeDevtools() в vite.config, он работает только в vite serve.' }
+      : { tone: 'err', icon: Unplug, title: 'Endge DevTools не подключён', detail: hostname.value ? 'Для этого стенда расширению нужен доступ к сайту.' : 'Обновите страницу. Подключите endgeDevtools() в Vite и включите ENDGE_DEVTOOLS_BUILD=1 для сборки стенда.' }
   }
   const state = current.status?.state
   if (state === 'ready') {
@@ -276,7 +278,14 @@ function startResize(event: PointerEvent): void {
     </div>
 
     <main ref="bodyElement" class="main">
-      <EmptyState v-if="status.tone !== 'ok'" :icon="status.icon" :title="status.title" :detail="status.detail" :tone="status.tone" />
+      <EmptyState v-if="status.tone !== 'ok'" :icon="status.icon" :title="status.title" :detail="status.detail" :tone="status.tone">
+        <button v-if="hostname && liveFrames.length === 0 && panelState.incompatibleProtocol === null" type="button" class="site-access-button" :disabled="requesting" @click="allowSite">
+          Разрешить доступ к {{ hostname }}
+        </button>
+        <div v-if="feedback" role="status">
+          {{ feedback }}
+        </div>
+      </EmptyState>
       <template v-else-if="frame?.domain">
         <TreeView class="tree-pane" :frame="frame" :tree="tree" :parents="parents" :focus="focus" />
         <div v-tip="'Перетащите, чтобы изменить высоту'" class="splitter" @pointerdown.prevent="startResize" />
@@ -323,6 +332,8 @@ button.primary:disabled { opacity: .5; }
 <style scoped>
 .app { display: flex; flex-direction: column; height: 100vh; }
 .header { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px; border-bottom: 1px solid var(--border); }
+.site-access-button { margin-top: 6px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.site-access-button:disabled { opacity: .6; cursor: default; }
 .logo { flex: none; margin-right: 4px; }
 .hover-info { display: inline-flex; align-items: center; gap: 5px; margin-left: 4px; overflow: hidden; white-space: nowrap; }
 .frames { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; color: var(--muted); }

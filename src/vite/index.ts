@@ -1,4 +1,6 @@
 import type { Plugin } from 'vite'
+import process from 'node:process'
+import { DEVTOOLS_BUILD_META } from '../protocol/page'
 
 export interface EndgeDevtoolsEditorOption {
   // Адрес Configurator, который принимает переход к документу.
@@ -21,17 +23,17 @@ const RESOLVED_CLIENT_ENTRY = '\0endge-devtools-client'
 const CLIENT_SPECIFIER = '@endge/devtools/client'
 
 /**
- * Подключает диагностический клиент Endge DevTools только к локальному `vite serve`.
+ * Подключает диагностический клиент к `vite serve` и к явно разрешённой сборке.
  * Конфигурация Endge (backend, workspace, фасеты) читается клиентом из работающего приложения.
  */
 export function endgeDevtools(options: EndgeDevtoolsOptions = {}): Plugin {
   let editors = normalizeEditors(options.editors)
   return {
     name: 'endge-devtools',
-    apply: 'serve',
-    config() {
+    apply: (_, { command }) => command === 'serve' || process.env.ENDGE_DEVTOOLS_BUILD === '1',
+    config(_, { command }) {
       return {
-        optimizeDeps: { include: [CLIENT_SPECIFIER] },
+        ...(command === 'serve' ? { optimizeDeps: { include: [CLIENT_SPECIFIER] } } : {}),
         resolve: { dedupe: ['@endge/core'] },
       }
     },
@@ -69,8 +71,12 @@ export function endgeDevtools(options: EndgeDevtoolsOptions = {}): Plugin {
     },
     transformIndexHtml: {
       order: 'pre',
-      handler() {
+      handler(_, { server }) {
         return [{
+          tag: 'meta',
+          attrs: { name: DEVTOOLS_BUILD_META, content: server ? 'serve' : 'build' },
+          injectTo: 'head',
+        }, {
           tag: 'script',
           attrs: { type: 'module', src: CLIENT_ENTRY },
           injectTo: 'head',

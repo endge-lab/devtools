@@ -66,8 +66,13 @@ jobs:
       - run: pnpm run lint-check
       - run: pnpm run build
       - name: Package the Chrome extension
-        working-directory: dist/extension
-        run: zip -r "../../endge-devtools-chrome-${GITHUB_REF_NAME}.zip" .
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/tracked-extension"
+          unzip -q artifacts/endge-devtools-chrome.zip -d "${RUNNER_TEMP}/tracked-extension"
+          diff -qr "${RUNNER_TEMP}/tracked-extension" dist/extension
+          cp artifacts/endge-devtools-chrome.zip "endge-devtools-chrome-${GITHUB_REF_NAME}.zip"
       - uses: actions/upload-artifact@v6
         with:
           name: chrome-extension
