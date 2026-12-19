@@ -512,8 +512,13 @@ export function isHttpURL(value: unknown): value is string {
   if (!isText(value)) {
     return false
   }
-  const url = URL.parse(value)
-  return url !== null && (url.protocol === 'http:' || url.protocol === 'https:')
+  try {
+    const url = new URL(value)
+    return url.protocol === 'http:' || url.protocol === 'https:'
+  }
+  catch {
+    return false
+  }
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

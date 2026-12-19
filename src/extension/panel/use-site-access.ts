@@ -18,10 +18,13 @@ export function useSiteAccess() {
         if (exception || currentNavigation !== navigation || typeof result !== 'string') {
           return
         }
-        const url = URL.parse(result)
-        if (url?.protocol === 'https:' && url.hostname !== 'localhost' && !url.hostname.endsWith('.localhost') && url.hostname !== '127.0.0.1') {
-          hostname.value = url.hostname
+        try {
+          const url = new URL(result)
+          if (url.protocol === 'https:' && url.hostname !== 'localhost' && !url.hostname.endsWith('.localhost') && url.hostname !== '127.0.0.1') {
+            hostname.value = url.hostname
+          }
         }
+        catch {}
       },
     )
   }
