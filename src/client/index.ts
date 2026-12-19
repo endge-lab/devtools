@@ -9,7 +9,7 @@ const CLIENT_KEY = Symbol.for('@endge/devtools/client')
 
 /**
  * Запускает диагностический клиент в текущем документе один раз.
- * Обычно вызывается модулем, который добавляет `@endge/devtools/vite` при `vite serve`.
+ * Вызывается модулем, который добавляет `@endge/devtools/vite` при разработке или сборке стенда.
  */
 export function startEndgeDevtoolsClient(options: EndgeDevtoolsClientOptions = {}): void {
   if (typeof window === 'undefined') {

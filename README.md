@@ -1,6 +1,6 @@
 # Endge DevTools
 
-Browser developer tools for inspecting live Endge applications during local development:
+Browser developer tools for inspecting live Endge applications locally and on opted-in HTTPS development environments.
 
 One panel, one tree — like the Configurator Runtime Widget:
 
@@ -19,12 +19,22 @@ import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
 import { endgeDevtools } from '@endge/devtools/vite'
 
-export default defineConfig(({ command }) => ({
-  plugins: [vue(), command === 'serve' && endgeDevtools()],
-}))
+export default defineConfig({
+  plugins: [vue(), endgeDevtools()],
+})
 ```
 
-The plugin has `apply: 'serve'`: it does nothing in `vite build`, so the production bundle has no client, no listeners and no diagnostic DOM attributes. The client reuses the application's own `@endge/core` (the plugin adds it to `resolve.dedupe`) and reads the workspace, facets and backend from the running Endge instance — no extra environment variables are needed.
+The plugin supplies the client in `vite serve`. A regular `vite build` excludes it. The client reuses the application's existing `@endge/core` and reads the workspace, facets and backend from the running Endge instance.
+
+### Debugging a deployed application
+
+Pass `ENDGE_DEVTOOLS_BUILD=1` to the process running Vite for a dedicated internal HTTPS build:
+
+```sh
+ENDGE_DEVTOOLS_BUILD=1 pnpm build
+```
+
+In CI, pass the flag only to that build job. Enable it only on an internal environment with restricted access to runtime data. Open the deployed application and then the **Endge** panel in Chrome DevTools. Choose the button to allow access to the displayed site, approve the Chrome prompt and reload the page. Chrome remembers the site grant. You can revoke it in the extension's site-access settings. To remove the diagnostics client from the deployed site, publish a regular build with the flag omitted.
 
 Requirements:
 
@@ -63,16 +73,17 @@ The Configurator opens the document only if its backend and workspace match, the
 
 ## Extension
 
-Download the Chrome ZIP for your npm version from [GitHub Releases](https://github.com/endge-lab/devtools/releases) and extract it. For a build from source:
+Download the Chrome ZIP for your npm version from [GitHub Releases](https://github.com/endge-lab/devtools/releases) or use [the archive in this checkout](artifacts/endge-devtools-chrome.zip). Extract it before loading it in Chrome. To rebuild both the extension and the tracked archive:
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
+pnpm pack:extension
 ```
 
 Open `chrome://extensions`, enable **Developer mode**, and use **Load unpacked** to select the extracted folder or the `dist/extension` directory from your local build. Refresh the application page after installing the extension or granting it site access so Chrome can attach the content script. After a rebuild, reload the extension, refresh the application page, and reopen DevTools.
 
-The content script runs only on `http(s)://localhost`, `127.0.0.1` and `*.localhost`, in all frames. The extension requests no permissions, reads only the inspected tab and never sends tokens, cookies or commands that change application state. Each frame with a client appears in the frame selector; a reload, HMR or navigation reconnects the panel automatically.
+Localhost, `127.0.0.1` and `*.localhost` are supported by default. For a deployed build, the extension asks Chrome to grant access to the HTTPS hostname shown in the panel. The same grant covers matching frames on that hostname. The UI reads the inspected tab and the bridge carries diagnostic messages. Each frame with a client appears in the frame selector.
 
 ## Instance tree
 

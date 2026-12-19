@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Endge DevTools",
-  "description": "Read-only inspection of live Endge runtimes and SFC component props on local dev servers.",
+  "description": "Read-only inspection of live Endge runtimes on local servers and opted-in HTTPS builds.",
   "version": "0.0.0",
   "minimum_chrome_version": "116",
   "icons": {
@@ -30,5 +30,6 @@
       "all_frames": true
     }
   ],
-  "permissions": []
+  "permissions": ["scripting"],
+  "optional_host_permissions": ["https://*/*"]
 }
